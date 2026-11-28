@@ -31,6 +31,14 @@ export default [
     R.downloads.find((d) => d.state === "progressing")?.item.cancel(); await sleep(500);
     await RELAUNCH();
     return CHECK("nothing coming down: not asked", !ASKED.length && DONE.join() === "relaunch,quit", { asked: ASKED, done: DONE, state: R.downloads.map((d) => d.state) });` },
+  // the last tab of the last window, a private one: 계속 받기 keeps that tab, not an empty window (Chrome's)
+  { js: `ASKED.length = 0; DONE.length = 0; ANSWER = false;
+    const normal = R.cur; R.createWindow({ priv: true }); await sleep(1500); const p = R.cur;
+    normal.win.close(); await sleep(600); R.use(p);
+    R.active.view.webContents.downloadURL("http://127.0.0.1:" + SRV.address().port + "/slow.bin?p"); await sleep(1200);
+    R.closeTab(R.active); await sleep(500);
+    const got = { asked: ASKED.length, open: !p.gone, tabs: p.tabs.length, active: !!p.active, done: DONE.slice() };
+    return CHECK("closing a private window's last tab with a file coming down: 계속 받기 keeps the tab", got.asked === 1 && got.open && got.tabs === 1 && got.active && !got.done.length, got);` },
   { js: `ASKED.length = 0; DONE.length = 0; ANSWER = true;
     R.active.view.webContents.downloadURL("http://127.0.0.1:" + SRV.address().port + "/slow.bin?2"); await sleep(1200);
     const w = R.windows[0]; w.win.close(); await sleep(800);

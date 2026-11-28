@@ -539,6 +539,9 @@ function sleepIdle() {
 function closeTab(tab) {
   const i = tabs.indexOf(tab);
   if (i < 0) return;
+  // a private window's last tab takes the window with it: closed first, so when that is asked about and
+  // kept (계속 받기, files coming down) the tab stays, as in Chrome — not an empty window
+  if (tabs.length === 1 && cur.private) { win.close(); return; }
   // where it was too (its place, pin, group): Ctrl+Shift+T puts it back there, as Chrome and Brave do
   if (webby(tab.failed || tab.url)) closed.push({ url: tab.failed || tab.url, nav: navOf(tab), from: { w: cur.id, at: i, pinned: !!tab.pinned, group: tab.group ? { ...groupOf(tab.group) } : null } });
   if (closed.length > 25) closed.shift();

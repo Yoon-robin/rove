@@ -2588,7 +2588,7 @@ function httpsFirst(d) {
   clearTimeout(upgrading.get(d.webContentsId)?.timer);
   // an https that does not answer (443 dropped) would hold the page ~30 s: like Chrome, http after 3 s
   const wc = d.webContents, w = { host: h, http: d.url };
-  w.timer = setTimeout(() => { if (upgrading.get(wc.id) === w && !wc.isDestroyed()) httpFallBack(wc, false); }, 3000);
+  w.timer = setTimeout(() => { if (upgrading.get(wc.id) === w && !wc.isDestroyed() && wc.isLoading()) httpFallBack(wc, false); }, 3000);
   u.protocol = "https:";
   w.https = u.href;
   upgrading.set(d.webContentsId, w);
@@ -2606,10 +2606,15 @@ function httpFallBack(wc, asked) {
   if (!asked) wc.loadURL(w.http).catch(() => {});
   return true;
 }
-// a tab's or a popup's upgrade that went well stops its 3 s clock: the page opened, or https sent it on
+// a tab's or a popup's upgrade that went well stops its 3 s clock: the page opened, or https sent it on.
+// So does one that ended with no page (https answered with a download, a 204, or Esc stopped it):
+// else the clock loaded the http address again — the same file a second time as 'name (1)'.
+// Going somewhere else before it ends drops it too (the clock would bring the old http page back).
 function upgradeEnds(wc) {
   wc.on("did-redirect-navigation", (d) => { const w = upgrading.get(wc.id); if (d.isMainFrame && w && d.url !== w.https) clearTimeout(w.timer); });
   wc.on("did-navigate", () => httpFallBack(wc, "ok"));
+  wc.on("did-stop-loading", () => httpFallBack(wc, "ok"));
+  wc.on("did-start-navigation", (d) => { const w = upgrading.get(wc.id); if (d.isMainFrame && !d.isSameDocument && w && d.url !== w.http && d.url !== w.https) httpFallBack(wc, "ok"); });
 }
 let blocker = null;
 const blocked = new Map(); // webContents id: how many stopped on its page

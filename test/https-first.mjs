@@ -42,4 +42,15 @@ export default [
     const got = { url: wc.getURL(), seen }; bw.close();
     got.tab = (await OPEN("http://example.com/", (u) => u.startsWith("http"))).url;
     return CHECK("a popup's https page stays: no http 3 s on, the site still goes to https", got.url === "https://example.com/" && seen.filter((u) => u.startsWith("http:")).length <= 1 && got.tab === "https://example.com/", got);` },
+  // an upgrade that ends with no page (https sent a 204, or a download) stops its clock too: it
+  // loaded the http address again 3 s on — the file a second time as 'name (1)'. Network: httpbin.org
+  { js: `const wc = R.active.view.webContents, seen = [], f = (d) => { if (d.isMainFrame) seen.push(d.url); };
+    wc.on("did-start-navigation", f); R.go("http://httpbin.org/status/204"); await sleep(5500); wc.off("did-start-navigation", f);
+    const got = { url: wc.getURL(), seen };
+    return CHECK("https answers 204: the page stays, no http 3 s on", got.url === "https://example.com/" && seen.length === 1, got);` },
+  { js: `const FS = process.mainModule.require("node:fs"), PATH = process.mainModule.require("node:path");
+    const dir = FS.mkdtempSync(PATH.join(process.mainModule.require("node:os").tmpdir(), "rove-dl-")); R.settings.downloadDir = dir;
+    R.go("http://httpbin.org/response-headers?Content-Disposition=attachment%3B%20filename%3Dx.json"); await sleep(6000);
+    const got = { files: FS.readdirSync(dir), from: R.downloads.at(-1)?.url }; FS.rmSync(dir, { recursive: true, force: true });
+    return CHECK("an http link to a file: comes down once, over https", got.files.length === 1 && got.from?.startsWith("https://"), got);` },
 ];

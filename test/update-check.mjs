@@ -29,5 +29,6 @@ export default [
     return CHECK("a redraw keeps the focused row", m.focused === "history", m);` },
   { js: `NEXT = { ready: "9.9.9" };
     await R.overlay.webContents.executeJavaScript("document.querySelector('[data-do=update-check]').click()"); await sleep(700); const m = await MENU();
-    return CHECK("found one: relaunch row, no button", m.relaunch && !m.button && m.text === "Rove " + R.snapshot().version, m);` },
+    const top = await R.overlay.webContents.executeJavaScript("(() => { const r = document.querySelector('.pop.menu [role=menuitem]'), b = r.getBoundingClientRect(); return { first: r.dataset.do, seen: b.top >= 0 && b.bottom <= innerHeight }; })()");
+    return CHECK("found one: relaunch row first and in sight (as Chrome's menu), no button", m.relaunch && !m.button && m.text === "Rove " + R.snapshot().version && top.first === "relaunch" && top.seen, { m, top });` },
 ];

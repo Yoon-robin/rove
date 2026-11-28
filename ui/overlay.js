@@ -515,7 +515,9 @@ function drawMenu() {
   const was = root.querySelector(".pop.menu")?.contains(document.activeElement) && document.activeElement.dataset.do;
   // and where it was scrolled: in a short window a redraw threw it back to the top, so with a download going the lower rows were out of reach
   const top = root.querySelector(".pop.menu")?.scrollTop || 0;
+  // a ready update's relaunch row comes first, as in Chrome's and Brave's menu: at the bottom it was below the fold of a 1280×800 window
   root.innerHTML = `<div class="scrim"></div><div class="pop menu rk-menu" role="menu">
+    ${state.update?.ready ? `<button class="rk-menu__item" data-do="relaunch" role="menuitem">${icon("refresh")}다시 켜서 새 버전으로</button><hr>` : ""}
     <button class="rk-menu__item" data-do="new" role="menuitem">${icon("plus")}새 탭${shortcut("Ctrl+T")}</button>
     <button class="rk-menu__item" data-do="window" role="menuitem">${icon("window")}새 창${shortcut("Ctrl+N")}</button>
     <button class="rk-menu__item" data-do="private" role="menuitem">${icon("private")}새 비공개 창${shortcut("Ctrl+Shift+N")}</button>
@@ -550,7 +552,6 @@ function drawMenu() {
     <button class="rk-menu__item" data-do="keys" role="menuitem">${icon("keys")}단축키</button>
     <hr>
     ${state.isDefault ? "" : `<button class="rk-menu__item" data-do="default" role="menuitem">${icon("globe")}기본 브라우저로</button>`}
-    ${state.update?.ready ? `<button class="rk-menu__item" data-do="relaunch" role="menuitem">${icon("refresh")}다시 켜서 새 버전으로</button>` : ""}
     ${versionLine(state.version, state.update)}
   </div>`;
   root.querySelector(".scrim").addEventListener("mousedown", shut);

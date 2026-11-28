@@ -35,6 +35,16 @@ export default [
     const t0 = Date.now(); const got = await OPEN("http://slow.example.com/", (u) => u.startsWith("http://slow.example.com")); got.ms = Date.now() - t0;
     await ses.setProxy({ mode: "direct" }); hang.close(); plain.close();
     return CHECK("an https that never answers: the http page within a few seconds", got.url === "http://slow.example.com/" && !got.failed && got.ms < 6000, got);` },
+  // an https whose connection is cut (-101 and the like) commits an error page before http loads:
+  // that entry left in the back list sent back to the failed https, not to the page before
+  { js: `const net = process.mainModule.require("node:net"), http = process.mainModule.require("node:http");
+    const cut = net.createServer((s) => { s.on("error", () => {}); s.resetAndDestroy(); }), plain = http.createServer((q, s) => { s.writeHead(200, { "content-type": "text/html" }); s.end("<title>plain</title>"); });
+    await new Promise((r) => cut.listen(0, "127.0.0.1", r)); await new Promise((r) => plain.listen(0, "127.0.0.1", r));
+    const wc = R.active.view.webContents, before = wc.getURL(); await wc.session.setProxy({ proxyRules: "http=127.0.0.1:" + plain.address().port + ";https=127.0.0.1:" + cut.address().port });
+    const got = await OPEN("http://cut.example.com/", (u) => u.startsWith("http://cut.example.com"));
+    await wc.session.setProxy({ mode: "direct" }); cut.close(); plain.close();
+    const h = wc.navigationHistory; got.before = before; got.back = h.getEntryAtIndex(h.getActiveIndex() - 1)?.url;
+    return CHECK("an https cut off: the http page, and back goes to the page before", got.url === "http://cut.example.com/" && !got.failed && got.back === before, got);` },
   // a popup (an extension's, or a site's window.open) upgraded fine keeps https: its 3 s clock
   // stops when the page opens, as a tab's (it went back to http 3 s on, and the site with it)
   { js: `const bw = R.extPopup(R.active.view.webContents.session, "http://example.com/", {}); const wc = bw.webContents, seen = [];

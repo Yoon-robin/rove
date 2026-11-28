@@ -2584,6 +2584,7 @@ async function clearSite() {
 // Not for an IP, this PC, a one-word name or a port of its own: those seldom have https.
 const httpOnly = new WeakMap(); // session: hosts whose https failed
 const upgrading = new Map(); // webContents id: { host, http } the upgrade its page waits on
+const failedHttps = new Map(); // webContents id: the https address whose error entry its http page drops
 function httpsFirst(d) {
   let u;
   try { u = new URL(d.url); } catch { return null; }
@@ -2610,7 +2611,7 @@ function httpFallBack(wc, asked) {
   if (asked === "ok") return false;
   if (!httpOnly.has(wc.session)) httpOnly.set(wc.session, new Set());
   httpOnly.get(wc.session).add(w.host);
-  if (!asked) wc.loadURL(w.http).catch(() => {});
+  if (!asked) { failedHttps.set(wc.id, w.https); wc.loadURL(w.http).catch(() => {}); }
   return true;
 }
 // a tab's or a popup's upgrade that went well stops its 3 s clock: the page opened, or https sent it on.
@@ -2619,7 +2620,13 @@ function httpFallBack(wc, asked) {
 // Going somewhere else before it ends drops it too (the clock would bring the old http page back).
 function upgradeEnds(wc) {
   wc.on("did-redirect-navigation", (d) => { const w = upgrading.get(wc.id); if (d.isMainFrame && w && d.url !== w.https) clearTimeout(w.timer); });
-  wc.on("did-navigate", () => httpFallBack(wc, "ok"));
+  wc.on("did-navigate", (e, url) => {
+    httpFallBack(wc, "ok");
+    // a failed https left its error page in the back list: back would go there, not to the page before
+    const bad = failedHttps.get(wc.id), h = wc.navigationHistory, i = h.getActiveIndex() - 1;
+    failedHttps.delete(wc.id);
+    if (bad && url !== bad && i >= 0 && h.getEntryAtIndex(i)?.url === bad) h.removeEntryAtIndex(i);
+  });
   wc.on("did-stop-loading", () => httpFallBack(wc, "ok"));
   wc.on("did-start-navigation", (d) => { const w = upgrading.get(wc.id); if (d.isMainFrame && !d.isSameDocument && w && d.url !== w.http && d.url !== w.https) httpFallBack(wc, "ok"); });
 }

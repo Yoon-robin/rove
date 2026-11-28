@@ -35,4 +35,18 @@ export default [
     const got = { state: d?.state, size: FS.existsSync(to) ? FS.statSync(to).size : null, held: (() => { try { return FS.readdirSync(PATH.join(HOME, "held")); } catch { return []; } })(), worstMs: worst };
     SRV.closeAllConnections?.(); SRV.close(); FS.rmSync(dir, { recursive: true, force: true }); R.settings.askWhere = false;
     return CHECK("picked on another drive: it gets there whole and Rove never stands still over 100 ms while it goes over (was ~150 ms for 300 MB, ~600 ms for 1.2 GB)", got.state === "completed" && got.size === 300 << 20 && got.held.length === 0 && worst < 100, got);` },
+  { js: H + `// the part waits in the download folder set (Chrome's Unconfirmed NNN.crdownload), not in Rove's own folder:
+    // with that folder on another drive a full C: does not stop it, and a pick in that folder is a rename
+    const dir = FS.mkdtempSync(PATH.join(OTHER || PATH.dirname(HOME), "rove-where-")), to = PATH.join(dir, "big.bin");
+    const was = R.settings.downloadDir; R.settings.downloadDir = dir; R.settings.askWhere = true;
+    const heldNow = () => { try { return FS.readdirSync(PATH.join(HOME, "held")); } catch { return []; } };
+    let seen = null;
+    DIALOG.showSaveDialog = async () => { await sleep(1500); seen = { held: heldNow(), there: FS.readdirSync(dir) }; return { canceled: false, filePath: to }; };
+    R.active.view.webContents.downloadURL(BASE + "/f");
+    const d0 = Date.now(); let d;
+    while (Date.now() - d0 < 60000) { await sleep(100); d = R.downloads.find((x) => x.path === to); if (d && d.state !== "progressing") break; }
+    await sleep(200);
+    const got = { state: d?.state, size: FS.existsSync(to) ? FS.statSync(to).size : null, whileAsked: seen, after: FS.readdirSync(dir) };
+    SRV.closeAllConnections?.(); SRV.close(); FS.rmSync(dir, { recursive: true, force: true }); R.settings.askWhere = false; R.settings.downloadDir = was;
+    return CHECK("while asked, the part is in the download folder set, not Rove's own folder, and only the file is left after", got.state === "completed" && got.size === 300 << 20 && !!seen && seen.held.length === 0 && seen.there.some((f) => /^Unconfirmed \\d+\\.rovepart/.test(f)) && got.after.join() === "big.bin", got);` },
 ];

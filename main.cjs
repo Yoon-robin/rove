@@ -1811,6 +1811,7 @@ const RUNS = { program: /\.(exe|msi|msix|msixbundle|appx|appxbundle|appinstaller
   script: /\.(bat|cmd|ps1|psm1|psd1|ps1xml|ps2xml|psc1|psc2|msh|msh1|msh2|mshxml|msh1xml|msh2xml|vbs|vbe|js|jse|ws|wsf|wsh|wsc|sct|hta|reg|lnk|url|scf|inf|chm|settingcontent-ms|search-ms|searchconnector-ms|library-ms)$/i,
   disk: /\.(iso|img|vhd|vhdx)$/i };
 const runs = (name) => Object.keys(RUNS).find((k) => RUNS[k].test(name)) || null;
+const HELD_PART = /^Unconfirmed \d+\.rovepart$/; // 매번 묻기's part in the download folder (Chromium may add .crdownload while it comes)
 // another drive takes no rename: the copy runs off the main thread, so a big file picked onto a second
 // disk or a stick does not hold every window still while it goes over (half a copy is not left there)
 async function move(from, to) {
@@ -1835,12 +1836,14 @@ function downloadsTo(ses, priv = false) {
     const d = { id: nextId++, item, name: "", path: freePath(to, item.getFilename()), url: item.getURL(), received: 0, total: item.getTotalBytes(), state: "progressing", at: Date.now(), runs: kind, private: priv };
     d.name = parse(d.path).base;
     // 매번 묻기 (Chrome's and Brave's 다운로드 전에 각 파일의 저장 위치 확인): the path has to be set now,
-    // so it comes down into held while the save dialog is up, and goes where it was put after
+    // so it comes down under a name of its own while the save dialog is up, and goes where it was put after.
+    // A program waits in Rove's own folder until a yes; the rest in the download folder (Chrome's
+    // Unconfirmed NNN.crdownload), so it fills the drive that folder is on, not C:, and a pick there is a rename
     const where = !!settings.askWhere;
     if (kind || where) {
-      const held = join(home, "held");
+      const held = kind ? join(home, "held") : to;
       mkdirSync(held, { recursive: true });
-      d.held = join(held, `${d.id}-${d.name}`);
+      d.held = join(held, kind ? `${d.id}-${d.name}` : `Unconfirmed ${d.id}.rovepart`);
       item.setSavePath(d.held);
     } else item.setSavePath(d.path);
     if (kind) {
@@ -2835,6 +2838,7 @@ app.whenReady().then(async () => {
   // the installed ones in before the first pages load, so their content scripts are in them (3 s at most)
   if (exts) await Promise.race([exts.ready, new Promise((r) => setTimeout(r, 3000))]);
   rmSync(join(home, "held"), { recursive: true, force: true }); // never answered: gone with the last run
+  try { for (const f of readdirSync(downloadDir())) if (HELD_PART.test(f)) rmSync(join(downloadDir(), f), { force: true }); } catch { /* no folder */ }
   downloads = load("downloads.json", []).map(({ asking, ...d }) => (d.state === "progressing" ? { ...d, state: "interrupted" } : d));
   checkFiles();
   checkDefault();

@@ -34,6 +34,17 @@ export default [
     const r = await ASK("chrome.windows.remove(" + wid + ").then(() => 'done')");
     const ms = await UNTIL(() => !POP());
     return CHECK("no size: 520x680, chrome.windows.remove closes it", ms >= 0 && b?.width === 520 && b?.height === 680, { wid, r, ms, size: b && b.width + "x" + b.height });` },
+  // left/top a pop out remembered from a screen no longer there (or past the edge): kept on a screen,
+  // as Chrome does, not opened where it can't be seen or reached
+  { js: `const inside = (b) => screen.getAllDisplays().some(({ workArea: a }) => b.x >= a.x && b.y >= a.y && b.x + b.width <= a.x + a.width && b.y + b.height <= a.y + a.height);
+    const got = [];
+    for (const [left, top] of [[-30000, -30000], [30000, 200], [screen.getPrimaryDisplay().workArea.x + screen.getPrimaryDisplay().workArea.width - 100, 0]]) {
+      const wid = await ASK("chrome.windows.create({ url: 'pop.html', type: 'popup', width: 400, height: 500, left: " + left + ", top: " + top + " }).then((w) => w.id)");
+      await UNTIL(() => POP());
+      const b = POP()?.getBounds(); got.push({ left, top, b, inside: !!b && inside(b), size: b && b.width + "x" + b.height });
+      await ASK("chrome.windows.remove(" + wid + ").then(() => 'done')"); await UNTIL(() => !POP());
+    }
+    return CHECK("left/top off the screens: the pop out opens inside one, same size", got.every((g) => g.inside && g.size === "400x500"), got);` },
   { js: `const before = BrowserWindow.getAllWindows().length;
     const wid = await ASK("chrome.windows.create({ url: 'pop.html' }).then((w) => w.id)");
     await sleep(1200);

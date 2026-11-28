@@ -2912,12 +2912,17 @@ function startExtensions(ses) {
 const extPopups = new WeakSet();
 function extPopup(ses, url, d) {
   const near = cur && !cur.gone ? cur.win : null;
-  const area = screen.getDisplayMatching(near ? near.getBounds() : { x: 0, y: 0, width: 1, height: 1 }).workArea;
-  const fit = (v, dflt, max) => Math.min(Math.max(Number.isFinite(v) ? Math.round(v) : dflt, 100), max);
-  const width = fit(d.width, 520, area.width), height = fit(d.height, 680, area.height);
   const nb = near?.getBounds();
-  const x = Number.isFinite(d.left) ? d.left : nb ? Math.round(nb.x + (nb.width - width) / 2) : undefined;
-  const y = Number.isFinite(d.top) ? d.top : nb ? Math.round(nb.y + (nb.height - height) / 3) : undefined;
+  const num = (v) => (Number.isFinite(v) ? Math.round(v) : undefined);
+  // the screen it asked for (left/top), or nearest to it when that screen is gone; else the Rove window's
+  const asked = { x: num(d.left) ?? nb?.x ?? 0, y: num(d.top) ?? nb?.y ?? 0, width: 1, height: 1 };
+  const area = screen.getDisplayMatching(d.left != null || d.top != null || !nb ? asked : nb).workArea;
+  const fit = (v, dflt, max) => Math.min(Math.max(num(v) ?? dflt, 100), max);
+  const width = fit(d.width, 520, area.width), height = fit(d.height, 680, area.height);
+  // kept whole on that screen, as Chrome does (a pop out remembered from an unplugged monitor)
+  const keep = (v, at, size, room) => (v == null ? undefined : Math.min(Math.max(v, at), at + room - size));
+  const x = keep(num(d.left) ?? (nb && Math.round(nb.x + (nb.width - width) / 2)), area.x, width, area.width);
+  const y = keep(num(d.top) ?? (nb && Math.round(nb.y + (nb.height - height) / 3)), area.y, height, area.height);
   const bw = new BrowserWindow({ width, height, x, y, autoHideMenuBar: true, backgroundColor: "#ffffff", show: !TEST,
     webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } });
   bw.setMenu(null);

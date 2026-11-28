@@ -2737,10 +2737,14 @@ function popupGoing(child, url, tab = null) {
       return { action: "allow", overrideBrowserWindowOptions: { ...popupSize(features, child), useContentSize: true, autoHideMenuBar: true, backgroundColor: "#ffffff",
         webPreferences: { session: wc.session, sandbox: true, contextIsolation: true, nodeIntegration: false } } };
     }
-    if (disposition === "new-window" || !live) { if (webby(to)) createWindow({ priv, urls: [to] }); }
-    else within(tab.w, () => {
-      newTab(to, { background: disposition === "background-tab", from: tab });
-      if (disposition !== "background-tab") tab.w.win?.focus();
+    // with no tab behind it (an extension's pop out, or its tab closed): the window of its kind last in
+    // front, as Chrome does — not another bare window
+    const kind = (w) => !!w && !w.gone && !!w.private === priv;
+    const home = live ? tab.w : [priv ? cur : lastNormal].find(kind) || windows.find(kind);
+    if (disposition === "new-window" || !home) { if (webby(to)) createWindow({ priv, urls: [to] }); }
+    else within(home, () => {
+      newTab(to, { background: disposition === "background-tab", from: live ? tab : null });
+      if (disposition !== "background-tab") home.win?.focus();
     });
     return { action: "deny" };
   });

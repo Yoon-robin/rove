@@ -647,7 +647,8 @@ function wire(tab) {
   });
   // our pages are Rove's to open (loadURL), not a page's: a web page, or a popup moving its opener,
   // cannot take a tab there. The new tab's field (go?q=) is taken from that page's own frame only, and
-  // only to http(s) or a search (no file: and the like from it). MIKAEL n366
+  // only to http(s), a search, or what the address bar also takes from typing (mailto:/tel: asked for,
+  // data:) — no file: and the like from it. MIKAEL n366
   on("will-navigate", (e) => {
     if (!/^rove:/i.test(e.url)) return;
     e.preventDefault();
@@ -656,7 +657,7 @@ function wire(tab) {
     if (!m || !own) return log(`rove:// 막음: ${siteInLog(wc.session !== rove(), wc.getURL()) || wc.getURL().slice(0, 40)}`);
     let to = null;
     try { to = toUrl(decodeURIComponent(m[1]), !!tab.w?.private); } catch { /* a broken % */ }
-    if (webby(to)) go(to, tab);
+    if (webby(to) || /^(mailto|tel|data):/i.test(to || "")) go(to, tab);
   });
   guardOurPages(wc);
   upgradeEnds(wc);

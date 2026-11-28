@@ -25,6 +25,11 @@ export default [
     return CHECK("a frame of our page: not loaded", !urls.some((u) => u.startsWith("rove:")), urls);` },
   { js: `R.go("rove://ui/newtab.html"); await sleep(1200); await PAGE("document.getElementById('q').value = 'file:///C:/Windows/win.ini', document.getElementById('find').requestSubmit(), 1"); await sleep(1500);
     const url = R.active.view.webContents.getURL(); return CHECK("the new tab's own field: file: is not opened from it", !url.startsWith("file:"), url);` },
+  { js: `R.go("rove://ui/newtab.html"); await sleep(1200); const before = R.asks.length; await PAGE("document.getElementById('q').value = 'mailto:a@b.com', document.getElementById('find').requestSubmit(), 1"); await sleep(1500);
+    const ask = R.asks.slice(before).find((a) => a.scheme === "mailto"); if (ask) { ask.done.forEach((d) => d(false)); R.asks.splice(R.asks.indexOf(ask), 1); }
+    return CHECK("the new tab's own field: mailto: asks for the mail program, as the address bar", !!ask, R.asks.slice(before).map((a) => a.scheme));` },
+  { js: `R.go("rove://ui/newtab.html"); await sleep(1200); await PAGE("document.getElementById('q').value = 'data:text/plain,hi', document.getElementById('find').requestSubmit(), 1"); await sleep(1500);
+    const url = R.active.view.webContents.getURL(); return CHECK("the new tab's own field: a typed data: page opens, as the address bar", url.startsWith("data:text/plain"), url);` },
   { js: `const ses = R.active.view.webContents.session; const st = async (u) => { try { return (await ses.fetch(u)).status; } catch (e) { return String(e.message).slice(0, 40); } };
     const got = { icons: await st("rove://ui/icons.svg"), walk: await st("rove://ui/fonts/..%2fui.js"), walk2: await st("rove://ui/fonts/..%5cui.js"), ui: await st("rove://ui/ui.js") };
     return CHECK("a tab's rove:// gives the new tab's files only (fonts/..%2fui.js is not a font)", got.icons === 200 && got.walk !== 200 && got.walk2 !== 200 && got.ui !== 200, got);` },

@@ -55,7 +55,7 @@
 const { getDomain, parse: parseHost } = require("tldts");
 const { app, BrowserWindow, WebContentsView, Menu, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, webContents } = require("electron");
 const { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } = require("node:fs");
-const { stat } = require("node:fs/promises");
+const { copyFile, stat } = require("node:fs/promises");
 const { join, normalize, sep, parse, resolve, relative } = require("node:path");
 const { pathToFileURL } = require("node:url");
 
@@ -1807,8 +1807,12 @@ const RUNS = { program: /\.(exe|msi|msix|msixbundle|appx|appxbundle|appinstaller
   script: /\.(bat|cmd|ps1|psm1|psd1|ps1xml|ps2xml|psc1|psc2|msh|msh1|msh2|mshxml|msh1xml|msh2xml|vbs|vbe|js|jse|ws|wsf|wsh|wsc|sct|hta|reg|lnk|url|scf|inf|chm|settingcontent-ms|search-ms|searchconnector-ms|library-ms)$/i,
   disk: /\.(iso|img|vhd|vhdx)$/i };
 const runs = (name) => Object.keys(RUNS).find((k) => RUNS[k].test(name)) || null;
-function move(from, to) {
-  try { renameSync(from, to); } catch { copyFileSync(from, to); unlinkSync(from); }
+// another drive takes no rename: the copy runs off the main thread, so a big file picked onto a second
+// disk or a stick does not hold every window still while it goes over (half a copy is not left there)
+async function move(from, to) {
+  try { return renameSync(from, to); } catch { /* another drive */ }
+  try { await copyFile(from, to); } catch (e) { try { unlinkSync(to); } catch { /* none */ } throw e; }
+  unlinkSync(from);
 }
 // Windows' mark on a file from the internet (what SmartScreen and Office look at). The mark goes
 // wherever the file goes, so as in Brave it names only the site, not the full address (a signed
@@ -1867,16 +1871,19 @@ function finish(d, state) {
 const mineKind = (d) => !!d.private === !!cur?.private;
 const saveDownloads = (now) => save("downloads.json", downloads.filter((d) => !d.private).map(plain), now);
 // the answer and the file are both there
-function settle(d) {
+async function settle(d) {
+  if (d.settling) return;
+  d.settling = true;
   if (d.keep) {
     if (!d.picked && existsSync(d.path)) d.path = freePath(parse(d.path).dir, d.name); // taken while it waited
     d.name = parse(d.path).base;
-    try { move(d.held, d.path); finish(d, "completed"); } catch { finish(d, "interrupted"); }
+    try { await move(d.held, d.path); finish(d, "completed"); } catch { finish(d, "interrupted"); }
   } else {
     try { unlinkSync(d.held); } catch { /* gone */ }
     finish(d, "cancelled");
   }
   delete d.held;
+  tell();
 }
 function keepDownload(d, keep) {
   d.keep = keep;

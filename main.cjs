@@ -1336,6 +1336,22 @@ function historyDays(q) {
   return list;
 }
 
+// Ctrl+Shift+J, Ctrl+Shift+C: the developer tools open (or already open) at the console, or picking an
+// element in the page, as in Chrome. `call` goes to the tools' DevToolsAPI (Chrome's own way in) once
+// their page is ready (about 0.2 s after opening); not ready in 5 s: they stay as they opened.
+async function devTools(wc, call) {
+  if (!wc || wc.isDestroyed()) return;
+  if (!wc.isDevToolsOpened()) wc.openDevTools();
+  for (let i = 0; i < 50; i++) {
+    const d = wc.devToolsWebContents;
+    if (d && !d.isDestroyed()) {
+      const done = await d.executeJavaScript(`typeof InspectorFrontendAPI?.showPanel === "function" && (DevToolsAPI.${call}, true)`).catch(() => false);
+      if (done) return;
+    }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
 // ---- keys (from the top, the overlay and every page) --------------------------------
 // fromBar: the key came from our own bar (the address bar, the tabs), not a page or the overlay
 function keys(input, fromBar = false) {
@@ -1374,6 +1390,8 @@ function keyAction(input, fromBar = false) {
   if (c && input.shift && k === "d") return run(starAll);
   if (c && k === "d") return run(star);
   // keyed: opened from the keyboard, it is there at once (docs/brand.md V5.1)
+  if (c && input.shift && k === "j") return run(() => devTools(active?.view.webContents, `showPanel("console")`));
+  if (c && input.shift && k === "c") return run(() => devTools(active?.view.webContents, "enterInspectElementMode()"));
   if (c && k === "h") return run(() => showOverlay({ kind: "drawer", panel: "history", keyed: true }));
   if (c && k === "j") return run(() => showOverlay({ kind: "drawer", panel: "downloads", keyed: true }));
   if (c && input.shift && k === "o") return run(() => showOverlay({ kind: "drawer", panel: "bookmarks", keyed: true }));

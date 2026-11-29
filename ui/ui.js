@@ -21,6 +21,8 @@ function tabEl(t) {
       if (e.button === 1) { e.preventDefault(); rove.send("rove:close", t.id); return; }
       if (e.button === 0 && !e.target.closest(".x, .snd")) { rove.send("rove:select", t.id); dragFrom(el, e); }
     });
+    // after the press (not on it: a drag from the strip keeps going), the keys go to the tab chosen
+    el.addEventListener("click", (e) => { if (e.button === 0 && !e.target.closest(".x, .snd")) rove.send("rove:focus-tab"); });
     el.querySelector(".x").addEventListener("click", (e) => { e.stopPropagation(); rove.send("rove:close", t.id); });
     el.addEventListener("contextmenu", (e) => { e.preventDefault(); rove.send("rove:tab-menu", Number(el.dataset.id)); });
     el.querySelector(".snd").addEventListener("click", (e) => { e.stopPropagation(); rove.send("rove:mute", Number(el.dataset.id)); });

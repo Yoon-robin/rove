@@ -1371,13 +1371,13 @@ function keyAction(input, fromBar = false) {
   if (c && input.shift && k === "n") return run(() => createWindow({ priv: true }));
   // Ctrl+Shift+W: the whole window, as in Chrome (Ctrl+Shift+T brings it back while another stays)
   if (c && input.shift && k === "w") return run(() => win.close());
-  if (c && k === "w") return run(() => active && closeTab(active));
-  const step = (d) => () => { const i = tabs.indexOf(active); select(tabs[(i + d + tabs.length) % tabs.length]); };
+  if (c && k === "w") return run(() => { if (active) { closeTab(active); focusTab(); } });
+  const step = (d) => () => { const i = tabs.indexOf(active); select(tabs[(i + d + tabs.length) % tabs.length]); focusTab(); };
   if (c && k === "Tab") return run(step(input.shift ? -1 : 1));
   if (c && !input.shift && (k === "PageDown" || k === "PageUp")) return run(step(k === "PageDown" ? 1 : -1));
   if (c && input.shift && (k === "PageDown" || k === "PageUp")) return run(() => active && moveTab(active, tabs.indexOf(active) + (k === "PageDown" ? 1 : -1)));
-  if (c && k === "F4") return run(() => active && closeTab(active));
-  if (c && /^[1-9]$/.test(k)) return run(() => select(k === "9" ? tabs[tabs.length - 1] : tabs[Number(k) - 1]));
+  if (c && k === "F4") return run(() => { if (active) { closeTab(active); focusTab(); } });
+  if (c && /^[1-9]$/.test(k)) return run(() => { select(k === "9" ? tabs[tabs.length - 1] : tabs[Number(k) - 1]); focusTab(); });
   if (c && input.shift && k === "l") return run(passQuick);
   // F6 goes back and forth between the address bar and the page, as in Chrome
   if (k === "F6" && !c && !input.alt && fromBar && active) return run(() => active.view.webContents.focus());
@@ -1503,6 +1503,12 @@ function runKey(tab, f) {
   f();
 }
 // text: put in it with the caret after (Ctrl+K's "?"), instead of the address selected
+// a tab chosen from the keyboard or the strip has the keys, as in Chrome: its page, or for a new tab
+// the address bar (Ctrl+T's) — not the page or strip the key or click came from
+function focusTab() {
+  if (!active || active.view.webContents.isDestroyed()) return;
+  if (active.url === HOME_PAGE) focusAddress(); else active.view.webContents.focus();
+}
 function focusAddress(text) {
   hideOverlay();
   win.webContents.focus();
@@ -1541,6 +1547,7 @@ function messages() {
   on("rove:print", () => { hideOverlay(); active?.view.webContents.print(); });
   on("rove:save-page", () => { hideOverlay(); savePageAs(); });
   on("rove:focus-page", () => active?.view.webContents.focus());
+  on("rove:focus-tab", focusTab);
   on("rove:suggest", (text, rect, fill) => {
     const typed = String(text || ""), inline = fill ? completion(typed) : "";
     const items = suggestions(typed, inline);

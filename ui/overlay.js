@@ -13,7 +13,7 @@ let sure = false; // "clear all" asked once
 rove.on("rove:state", (s) => {
   const was = state.pass?.state, fetched = state.pass?.synced;
   state = s;
-  if (open?.kind === "menu" || open?.kind === "settings") draw();
+  if (open?.kind === "menu" || open?.kind === "settings" || open?.kind === "search") draw();
   if (open?.kind === "drawer" && panel !== "history") draw();
   if (open?.kind === "pass" && s.pass?.state !== was) { pmsg = ""; draw(); }
   else if (open?.kind === "pass" && s.pass?.synced !== fetched && !pbusy) draw();
@@ -47,6 +47,7 @@ function draw() {
   if (open.kind === "menu") return drawMenu();
   if (open.kind === "keys") return drawKeys();
   if (open.kind === "settings") return drawSettings();
+  if (open.kind === "search") return drawSearch();
   if (open.kind === "drawer") return drawDrawer();
   if (open.kind === "pass") return drawPass();
   if (open.kind === "site") return drawSite();
@@ -577,7 +578,7 @@ function drawMenu() {
 const SET = { sleep: ["rove:sleep", () => state.sleep], vertical: ["rove:vertical", () => state.vertical], "hide-folded": ["rove:hide-folded", () => state.hideFolded],
   start: ["rove:start", () => state.startLast], block: ["rove:block", () => state.block.on], cookies: ["rove:cookies", () => state.cookies.on] };
 function drawSettings() {
-  const el = document.activeElement, was = root.querySelector(".pop.settings")?.contains(el) && (Object.keys(SET).find((k) => el.hasAttribute(`data-${k}`)) || el.dataset.do);
+  const el = document.activeElement, was = root.querySelector(".pop.settings")?.contains(el) && (Object.keys(SET).find((k) => el.hasAttribute(`data-${k}`)) || el.dataset.do) || (open.from === "search" && "engine");
   const sw = (key, ico, name, more = "") => `<div class="switchrow${ico ? "" : " site"}">${ico ? icon(ico) : ""}<span>${name}</span><button class="rk-switch" role="switch" data-${key} aria-checked="${!!SET[key][1]()}" aria-label="${name}"${more}></button></div>`;
   root.innerHTML = `<div class="scrim"></div><div class="pop menu settings rk-menu" role="dialog" aria-label="설정">
     <div class="rk-label">탭</div>
@@ -586,7 +587,7 @@ function drawSettings() {
     ${state.vertical ? sw("hide-folded", "", "아이콘으로 접으면 숨기기") : ""}
     ${state.private ? "" : sw("start", "refresh", "지난 탭으로 시작")}
     <div class="rk-label">검색</div>
-    <button class="rk-menu__item" data-do="engine">${icon("search")}검색엔진<small class="now">${esc(state.engine || "")}</small></button>
+    <button class="rk-menu__item" data-do="engine">${icon("search")}검색엔진<small class="now">${esc(state.engine || "")}</small>${icon("right")}</button>
     ${state.block?.ready || state.cookies ? `<div class="rk-label">개인 정보</div>` : ""}
     ${state.block?.ready ? sw("block", "shield", "광고·추적 막기") : ""}
     ${state.cookies ? sw("cookies", "user", "다른 사이트 쿠키 막기", state.cookies.later ? ' aria-describedby="cookies-later"' : "") : ""}
@@ -594,8 +595,31 @@ function drawSettings() {
   </div>`;
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   for (const [key, [channel, now]] of Object.entries(SET)) root.querySelector(`[data-${key}]`)?.addEventListener("click", () => (key === "block" ? rove.send(channel, !now(), false) : rove.send(channel, !now())));
-  root.querySelector('[data-do="engine"]').addEventListener("click", () => rove.send("rove:engine-menu"));
+  root.querySelector('[data-do="engine"]').addEventListener("click", () => rove.send("rove:overlay", { kind: "search" }));
   (was && root.querySelector(`.pop.settings [data-${was}], .pop.settings [data-do="${was}"]`) || root.querySelector(".pop.settings button"))?.focus();
+}
+
+// ---- ≡ 설정 › 검색엔진: drawn in the same box, as it was the one part of ≡ left to a Windows menu.
+// Each choice is made in place and the keyboard stays on it; 설정 goes back with it on 검색엔진.
+function drawSearch() {
+  const s = state.search;
+  if (!s) return;
+  const el = document.activeElement, was = root.querySelector(".pop.search")?.contains(el) && (el.dataset.pick ? `[data-pick="${el.dataset.pick}"]` : el.dataset.suggest ? `[data-suggest="${el.dataset.suggest}"]` : el.dataset.do ? `[data-do="${el.dataset.do}"]` : "");
+  const pick = (key, k, name, on) => `<button class="rk-menu__item pick" role="radio" aria-checked="${on}" data-pick="${key}:${k}">${esc(name)}${on ? icon("check") : ""}</button>`;
+  const group = (key, label, rows) => `<div class="rk-label" id="${key}-label">${label}</div><div role="radiogroup" aria-labelledby="${key}-label">${rows.join("")}</div>`;
+  root.innerHTML = `<div class="scrim"></div><div class="pop menu search rk-menu" role="dialog" aria-label="검색엔진">
+    <button class="rk-menu__item" data-do="back">${icon("back")}설정</button>
+    <hr>
+    ${group("engine", "일반 창", s.engines.map(([k, name]) => pick("engine", k, name, k === s.engine)))}
+    ${group("privateEngine", "비공개 창", [pick("privateEngine", "", "일반 창과 같이", !s.privateEngine), ...s.engines.map(([k, name]) => pick("privateEngine", k, name, k === s.privateEngine))])}
+    <div class="rk-label">주소창 추천</div>
+    ${[["history", "방문 기록"], ["bookmark", "즐겨찾기"], ["tab", "열린 탭"]].map(([kind, name]) => `<div class="switchrow"><span>${name}</span><button class="rk-switch" role="switch" data-suggest="${kind}" aria-checked="${!s.off.includes(kind)}" aria-label="${name}"></button></div>`).join("")}
+  </div>`;
+  root.querySelector(".scrim").addEventListener("mousedown", shut);
+  root.querySelector('[data-do="back"]').addEventListener("click", () => rove.send("rove:overlay", { kind: "settings", from: "search" }));
+  root.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => { const [key, k] = b.dataset.pick.split(":"); rove.send("rove:engine", key, k); }));
+  root.querySelectorAll("[data-suggest]").forEach((b) => b.addEventListener("click", () => rove.send("rove:suggest-kind", b.dataset.suggest, b.getAttribute("aria-checked") !== "true")));
+  (was && root.querySelector(`.pop.search ${was}`) || root.querySelector(`.pop.search [data-pick="engine:${s.engine}"]`))?.focus();
 }
 
 // ---- the shortcuts (≡ 단축키): every one is main.cjs keyAction's (test/shortcut-list.mjs checks) ----

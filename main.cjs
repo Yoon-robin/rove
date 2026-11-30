@@ -65,7 +65,7 @@ const config = require("./config.cjs"); // the new tab's links, the first search
 const HOME_PAGE = "rove://ui/newtab.html";
 // what the address bar searches with (the words go at the end), chosen in ≡
 const ENGINES = { google: ["Google", "https://www.google.com/search?q="], naver: ["Naver", "https://search.naver.com/search.naver?query="], bing: ["Bing", "https://www.bing.com/search?q="], duckduckgo: ["DuckDuckGo", "https://duckduckgo.com/?q="] };
-// a private window may search with its own (≡ 검색엔진 › 비공개 창, as Brave's settings › search); unset, the normal one
+// a private window may search with its own (≡ 설정 › 검색엔진 › 비공개 창, as Brave's settings › search); unset, the normal one
 const engine = (priv = !!cur?.private) => (priv && ENGINES[settings.privateEngine]) || ENGINES[settings.engine] || ENGINES[config.engine] || ENGINES.google;
 const TOP = 84; // tab strip 40 + toolbar 44
 const FIND = 44; // the find row under the toolbar, while open
@@ -317,6 +317,9 @@ function snapshot() {
     cookies: { on: !!settings.cookies, later: !!settings.cookies !== COOKIES_AT_START },
     startLast: settings.start !== "home",
     engine: engine()[0],
+    // ≡ 설정 › 검색엔진: the normal windows' engine, the private ones' ("" = 일반 창과 같이), the address bar's kinds turned off
+    search: { engine: Object.keys(ENGINES).find((k) => ENGINES[k] === engine(false)), privateEngine: settings.privateEngine || "", off: [...settings.suggestOff],
+      engines: Object.entries(ENGINES).map(([k, [name]]) => [k, name]) },
     split: splitShown() ? { a: split.a.id, b: split.b.id, ratio: split.ratio } : null,
     paired: split ? [split.a.id, split.b.id] : [],
     groups: groups.map((g) => ({ ...g })),
@@ -1276,7 +1279,7 @@ function hideOverlay() {
 function completion(text) {
   const q = text.toLowerCase();
   if (!q || /[\s/:]/.test(q)) return "";
-  const off = settings.suggestOff; // ≡ 검색엔진's 주소창 추천
+  const off = settings.suggestOff; // ≡ 설정 › 검색엔진 › 주소창 추천
   for (const list of [off.includes("history") ? [] : history, off.includes("bookmark") ? [] : bookmarks]) for (let i = list.length - 1; i >= 0; i--) {
     if (!webby(list[i].url)) continue;
     const h = q.startsWith("www.") ? new URL(list[i].url).hostname : hostOf(list[i].url);
@@ -1601,8 +1604,8 @@ function messages() {
   on("rove:split-drop", (id, side, was) => { const t = tabs.find((x) => x.id === id), o = tabs.find((x) => x.id === was); if (t && o && (side === "left" || side === "right")) { splitWith(t, o, side); select(t); } });
   on("rove:sleep", (yes) => { settings.sleep = !!yes; save("settings.json", settings); tell(); });
   on("rove:cookies", (yes) => { settings.cookies = !!yes; save("settings.json", settings); tell(); });
-  // ≡ 검색엔진: a list to choose from, by the pointer, and under it what the address bar suggests
-  // from, each turned off on its own as in Brave's settings › search (all on at first). 비공개 창: the
+  // ≡ 설정 › 검색엔진 (overlay.js drawSearch): the engine, and what the address bar suggests from,
+  // each turned off on its own as in Brave's settings › search (all on at first). 비공개 창: the
   // private windows' own, or the same as the normal one (at first)
   const setEngine = (key, k) => {
     if (k) settings[key] = k; else delete settings[key];
@@ -1610,15 +1613,14 @@ function messages() {
     everywhere(() => { for (const t of tabs) if (t.view.webContents.getURL() === HOME_PAGE) t.view.webContents.reload(); }); // its field says the engine
     everywhere(tell);
   };
-  const engineRow = (key, k, name) => ({ label: name, type: "radio", checked: (settings[key] || "") === k, click: () => setEngine(key, k) });
-  on("rove:engine-menu", () => popup([...Object.entries(ENGINES).map(([k, [name]]) => ({ ...engineRow("engine", k, name), checked: engine(false) === ENGINES[k] })),
-    { label: "비공개 창", submenu: [engineRow("privateEngine", "", "일반 창과 같이"), { type: "separator" }, ...Object.entries(ENGINES).map(([k, [name]]) => engineRow("privateEngine", k, name))] },
-    { type: "separator" }, { label: "주소창 추천", enabled: false },
-  ...[["history", "방문 기록"], ["bookmark", "즐겨찾기"], ["tab", "열린 탭"]].map(([kind, label]) => ({ label, type: "checkbox", checked: !settings.suggestOff.includes(kind), click: () => {
-    const off = settings.suggestOff;
-    settings.suggestOff = off.includes(kind) ? off.filter((x) => x !== kind) : [...off, kind];
+  on("rove:engine", (key, k) => { if ((key === "engine" && Object.hasOwn(ENGINES, k)) || (key === "privateEngine" && (k === "" || Object.hasOwn(ENGINES, k)))) setEngine(key, k); });
+  on("rove:suggest-kind", (kind, yes) => {
+    if (!["history", "bookmark", "tab"].includes(kind)) return;
+    const off = settings.suggestOff.filter((x) => x !== kind);
+    settings.suggestOff = yes ? off : [...off, kind];
     save("settings.json", settings);
-  } }))]));
+    everywhere(tell);
+  });
   on("rove:start", (last) => { settings.start = last ? "last" : "home"; save("settings.json", settings); tell(); });
   on("rove:forget", (url) => { history = history.filter((h) => h.url !== url); save("history.json", history); keepIcons(); });
   on("rove:forget-all", () => { history = []; save("history.json", history, true); keepIcons(true); });

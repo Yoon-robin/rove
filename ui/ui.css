@@ -231,6 +231,9 @@ body.vertical .pop.tabfind { top: 48px; }
 .menu .key, .menu .now { margin-left: auto; padding-left: 12px; color: var(--rk-faint); font-size: 12px; white-space: nowrap; }
 .pop.keys { width: 280px; outline: 0; }
 .keys .rk-label:first-child, .settings .rk-label:first-child { margin-top: 4px; }
+.settings [data-do="engine"] .now { padding-right: 2px; }
+.settings [data-do="engine"] .now + .rk-ico { width: 14px; height: 14px; color: var(--rk-faint); }
+.search .pick .rk-ico { margin-left: auto; color: var(--rk-accent); }
 .keyrow { display: flex; align-items: center; min-height: 28px; padding: 0 10px; color: var(--rk-text); font-size: 13px; }
 .keyrow kbd { font: inherit; }
 .menu .fact { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; color: var(--rk-faint); font-size: 12px; }

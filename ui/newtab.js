@@ -26,7 +26,29 @@ function tile(s) {
   const name = document.createElement("span");
   name.textContent = s.host;
   a.append(t, name);
-  return a;
+  // × takes it off the tiles (main keeps it off, hide?host= as go?q= is taken from this page only)
+  const x = document.createElement("button");
+  x.type = "button";
+  x.dataset.hide = s.host;
+  x.title = "빼기";
+  x.setAttribute("aria-label", `${s.host} 빼기`);
+  x.innerHTML = '<svg class="rk-ico" aria-hidden="true"><use href="icons.svg#rk-i-close"/></svg>';
+  x.addEventListener("click", () => { location.href = "hide?host=" + encodeURIComponent(s.host); });
+  const site = document.createElement("div");
+  site.className = "site";
+  site.append(a, x);
+  return site;
+}
+
+function undo(host) {
+  const said = document.createElement("span");
+  said.textContent = `${host} 뺐어요`;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = "되돌리기";
+  b.addEventListener("click", () => { location.href = "show?host=" + encodeURIComponent(host); });
+  $("undo").append(said, b);
+  $("undo").hidden = false;
 }
 
 function link([name, url, ic]) {
@@ -42,5 +64,6 @@ fetch("newtab.json").then((r) => r.json()).then((d) => {
   $("q").setAttribute("aria-label", $("q").placeholder);
   $("private").hidden = !d.private;
   if (d.sites?.length) { $("sites").append(...d.sites.map(tile)); $("sites").hidden = false; }
+  if (d.undo) undo(d.undo);
   if (d.links?.length) { $("links").append(...d.links.map(link)); $("links").hidden = false; }
 }).catch(() => {});

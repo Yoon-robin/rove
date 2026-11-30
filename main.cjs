@@ -151,7 +151,7 @@ let grants = load("permissions.json", {}); // { origin: { camera: true, location
 // cookies: other sites' cookies blocked (a page's frames and pictures from another site get none and set none),
 // in every window as Brave's Shields and Chrome's private windows: Electron has no per-session or per-site
 // switch for it, only Chromium's one for the whole run, so a change takes the next start (D-071)
-let settings = { block: true, allow: [], sleep: true, zoom: {}, vertical: false, narrow: false, hideFolded: false, awake: [], start: "last", suggestOff: [], cookies: true, spell: true, ...load("settings.json", {}) };
+let settings = { block: true, allow: [], sleep: true, zoom: {}, vertical: false, narrow: false, hideFolded: false, awake: [], start: "last", suggestOff: [], hiddenSites: [], cookies: true, spell: true, ...load("settings.json", {}) };
 const COOKIES_AT_START = !!settings.cookies;
 if (COOKIES_AT_START) app.commandLine.appendSwitch("test-third-party-cookie-phaseout");
 const SLEEP_AFTER = Number(process.env.ROVE_SLEEP_MS) || 30 * 60e3;
@@ -658,11 +658,14 @@ function wire(tab) {
   on("will-navigate", (e) => {
     if (!/^rove:/i.test(e.url)) return;
     e.preventDefault();
-    const m = /^rove:\/\/ui\/go\?q=(.*)$/.exec(e.url);
+    const m = /^rove:\/\/ui\/(go\?q|hide\?host|show\?host)=(.*)$/.exec(e.url);
     const own = wc.getURL() === HOME_PAGE && e.initiator && e.initiator.processId === wc.mainFrame.processId && e.initiator.routingId === wc.mainFrame.routingId;
     if (!m || !own) return log(`rove:// 막음: ${siteInLog(wc.session !== rove(), wc.getURL()) || wc.getURL().slice(0, 40)}`);
+    let v = null;
+    try { v = decodeURIComponent(m[2]); } catch { /* a broken % */ }
+    if (m[1] !== "go?q") { if (v && !tab.w?.private) tileShown(v, m[1] === "show?host"); return; }
     let to = null;
-    try { to = toUrl(decodeURIComponent(m[1]), !!tab.w?.private); } catch { /* a broken % */ }
+    try { to = v === null ? null : toUrl(v, !!tab.w?.private); } catch { /* not an address */ }
     if (webby(to) || /^(mailto|tel|data):/i.test(to || "")) go(to, tab);
   });
   guardOurPages(wc);
@@ -1955,7 +1958,8 @@ function serveUi(p = protocol, { tab = false, priv = false } = {}) {
   p.handle("rove", (req) => {
     const u = new URL(req.url);
     if (u.host !== "ui") return new Response("", { status: 404 });
-    if (tab && u.pathname === "/newtab.json") return Response.json({ engine: engine(priv)[0], private: priv, sites: priv ? [] : topSites(), links: config.links || [] });
+    if (tab && u.pathname === "/newtab.json") return Response.json({ engine: engine(priv)[0], private: priv, sites: priv ? [] : topSites(), links: config.links || [],
+      undo: !priv && lastHidden && Date.now() - lastHidden.at < UNDO_MS ? lastHidden.host : "" });
     let path = "";
     try { path = normalize(join(UI, decodeURIComponent(u.pathname))); } catch { /* a broken % */ }
     if (!path.startsWith(UI + sep)) return new Response("", { status: 404 });
@@ -1966,11 +1970,23 @@ function serveUi(p = protocol, { tab = false, priv = false } = {}) {
 }
 
 // the new tab's tiles: the sites gone to most (by visits kept in history), eight
+// a tile's × (Chrome's 삭제): kept in settings.hiddenSites, so going there again does not bring it
+// back; its 되돌리기 (Chrome's 실행취소) is offered on the new tabs for UNDO_MS. The new tabs are drawn again.
+const UNDO_MS = 20000;
+let lastHidden = null;
+function tileShown(host, yes) {
+  if (!/^[a-z0-9.-]{1,253}(:\d{1,5})?$/i.test(host)) return;
+  const rest = settings.hiddenSites.filter((h) => h !== host);
+  settings.hiddenSites = yes ? rest : [...rest, host].slice(-500);
+  lastHidden = yes ? null : { host, at: Date.now() };
+  save("settings.json", settings);
+  everywhere(() => { if (!cur.private) for (const t of tabs) if (t.view.webContents.getURL() === HOME_PAGE) t.view.webContents.reload(); });
+}
 function topSites() {
   const n = {};
   for (const h of history) {
     const host = hostOf(h.url);
-    if (!host || !webby(h.url)) continue;
+    if (!host || !webby(h.url) || settings.hiddenSites.includes(host)) continue;
     (n[host] ||= { url: new URL(h.url).origin + "/", host, count: 0 }).count++;
   }
   return Object.values(n).sort((a, b) => b.count - a.count).slice(0, 8).map(({ url, host }) => ({ url, host, icon: siteIcons[host] || null }));

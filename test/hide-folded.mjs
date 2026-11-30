@@ -17,8 +17,8 @@ globalThis.SAVED = () => JSON.parse(process.mainModule.require("node:fs").readFi
 globalThis.CHECK = (name, ok, got) => (ok ? "ok   " : "FAIL ") + name + ": " + JSON.stringify(got);`;
 export default [
   { js: H + `R.active.view.webContents.loadURL(U("one")).catch(() => {}); R.newTab(U("two")); await sleep(1000);
-    R.showOverlay({ kind: "menu" }); await sleep(500); const flat = await MENU(); R.hideOverlay();
-    R.setVertical(true); await sleep(500); R.showOverlay({ kind: "menu" }); await sleep(500); const off = await MENU(); R.hideOverlay();
+    R.showOverlay({ kind: "settings" }); await sleep(500); const flat = await MENU(); R.hideOverlay();
+    R.setVertical(true); await sleep(500); R.showOverlay({ kind: "settings" }); await sleep(500); const off = await MENU(); R.hideOverlay();
     const got = { flat, off };
     return CHECK("the ≡ switch: none with tabs across, off with vertical tabs", flat === null && off === "false", got);` },
   { js: `R.setNarrow(true); R.setHideFolded(true); await sleep(1000);

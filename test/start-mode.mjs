@@ -11,7 +11,7 @@ globalThis.LAST = [{ urls: [A + "/one", A + "/two"], titles: ["one", "two"], act
 globalThis.MENU = (js) => R.overlay.webContents.executeJavaScript(js);
 globalThis.SAVED = () => { try { return JSON.parse(FS.readFileSync(PATH.join(process.env.ROVE_HOME, "settings.json"), "utf8")).start; } catch { return null; } };`;
 export default [
-  { js: H + `R.showOverlay({ kind: "menu" }); await sleep(600);
+  { js: H + `R.showOverlay({ kind: "settings" }); await sleep(600);
     const before = await MENU("document.querySelector('[data-start]').getAttribute('aria-checked')");
     await MENU("document.querySelector('[data-start]').click()"); await sleep(500);
     const after = await MENU("document.querySelector('[data-start]').getAttribute('aria-checked')"); R.hideOverlay(); await sleep(1200);

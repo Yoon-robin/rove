@@ -13,7 +13,7 @@ let sure = false; // "clear all" asked once
 rove.on("rove:state", (s) => {
   const was = state.pass?.state, fetched = state.pass?.synced;
   state = s;
-  if (open?.kind === "menu") draw();
+  if (open?.kind === "menu" || open?.kind === "settings") draw();
   if (open?.kind === "drawer" && panel !== "history") draw();
   if (open?.kind === "pass" && s.pass?.state !== was) { pmsg = ""; draw(); }
   else if (open?.kind === "pass" && s.pass?.synced !== fetched && !pbusy) draw();
@@ -46,6 +46,7 @@ function draw() {
   if (open.kind === "suggest") return drawSuggest();
   if (open.kind === "menu") return drawMenu();
   if (open.kind === "keys") return drawKeys();
+  if (open.kind === "settings") return drawSettings();
   if (open.kind === "drawer") return drawDrawer();
   if (open.kind === "pass") return drawPass();
   if (open.kind === "site") return drawSite();
@@ -528,16 +529,6 @@ function drawMenu() {
     <button class="rk-menu__item" data-do="sites" role="menuitem">${icon("lock")}사이트 권한</button>
     ${state.private ? "" : `<button class="rk-menu__item" data-do="extensions" role="menuitem">${icon("spark")}확장 프로그램</button>`}
     <button class="rk-menu__item" data-do="tabs" role="menuitem">${icon("tabs")}탭 찾기${shortcut("Ctrl+Shift+A")}</button>
-    <div class="switchrow">${icon("moon")}<span>안 쓰는 탭 재우기</span><button class="rk-switch" role="switch" data-sleep aria-checked="${!!state.sleep}" aria-label="안 쓰는 탭 재우기"></button></div>
-    <div class="switchrow">${icon("sidebar")}<span>세로 탭</span><button class="rk-switch" role="switch" data-vertical aria-checked="${!!state.vertical}" aria-label="세로 탭"></button></div>
-    ${state.vertical ? `<div class="switchrow site"><span>아이콘으로 접으면 숨기기</span><button class="rk-switch" role="switch" data-hide-folded aria-checked="${!!state.hideFolded}" aria-label="아이콘으로 접으면 숨기기"></button></div>` : ""}
-    <button class="rk-menu__item" data-do="engine" role="menuitem">${icon("search")}검색엔진<small class="now">${esc(state.engine || "")}</small></button>
-    ${state.private ? "" : `<div class="switchrow">${icon("refresh")}<span>지난 탭으로 시작</span><button class="rk-switch" role="switch" data-start aria-checked="${!!state.startLast}" aria-label="지난 탭으로 시작"></button></div>`}
-    <hr>
-    ${state.block?.ready ? `<div class="switchrow">${icon("shield")}<span>광고·추적 막기</span><button class="rk-switch" role="switch" data-block aria-checked="${!!state.block.on}" aria-label="광고·추적 막기"></button></div>
-    ${state.block.on && state.block.site ? `<div class="switchrow site"><span>${esc(state.block.site)}</span><small class="rk-num">${state.block.siteOn ? `${state.block.count}개 막음` : "꺼짐"}</small><button class="rk-switch" role="switch" data-block-site aria-checked="${!!state.block.siteOn}" aria-label="${esc(state.block.site)}에서 막기"></button></div>` : ""}` : ""}
-    ${state.cookies ? `<div class="switchrow">${icon("user")}<span>다른 사이트 쿠키 막기</span><button class="rk-switch" role="switch" data-cookies aria-checked="${!!state.cookies.on}" aria-label="다른 사이트 쿠키 막기"${state.cookies.later ? ' aria-describedby="cookies-later"' : ""}></button></div>
-    ${state.cookies.later ? `<div class="switchrow site" id="cookies-later"><span>Rove를 다시 켜면 바뀌어요</span></div>` : ""}` : ""}
     <hr>
     <div class="zoomrow"><span>확대</span>
       <button class="btn" data-do="zoom-out" aria-label="작게" title="작게">${icon("minus")}</button>
@@ -549,29 +540,23 @@ function drawMenu() {
     <button class="rk-menu__item" data-do="print" role="menuitem">${icon("print")}인쇄${shortcut("Ctrl+P")}</button>
     <button class="rk-menu__item" data-do="save-page" role="menuitem">${icon("download")}페이지 저장${shortcut("Ctrl+S")}</button>
     <button class="rk-menu__item" data-do="devtools" role="menuitem">${icon("terminal")}개발자 도구${shortcut("F12")}</button>
-    <button class="rk-menu__item" data-do="keys" role="menuitem">${icon("keys")}단축키</button>
     <hr>
+    <button class="rk-menu__item" data-do="settings" role="menuitem">${icon("sliders")}설정</button>
+    <button class="rk-menu__item" data-do="keys" role="menuitem">${icon("keys")}단축키</button>
     ${state.isDefault ? "" : `<button class="rk-menu__item" data-do="default" role="menuitem">${icon("globe")}기본 브라우저로</button>`}
     ${versionLine(state.version, state.update)}
   </div>`;
   root.querySelector(".scrim").addEventListener("mousedown", shut);
-  root.querySelector("[data-block]")?.addEventListener("click", () => rove.send("rove:block", !state.block.on, false));
-  root.querySelector("[data-block-site]")?.addEventListener("click", () => rove.send("rove:block", !state.block.siteOn, true));
-  root.querySelector("[data-sleep]").addEventListener("click", () => rove.send("rove:sleep", !state.sleep));
-  root.querySelector("[data-cookies]")?.addEventListener("click", () => rove.send("rove:cookies", !state.cookies.on));
-  root.querySelector("[data-vertical]").addEventListener("click", () => rove.send("rove:vertical", !state.vertical));
-  root.querySelector("[data-hide-folded]")?.addEventListener("click", () => rove.send("rove:hide-folded", !state.hideFolded));
-  root.querySelector("[data-start]")?.addEventListener("click", () => rove.send("rove:start", !state.startLast));
   root.querySelectorAll("[data-do]").forEach((b) => b.addEventListener("click", () => {
     const d = b.dataset.do;
     if (d === "new") rove.send("rove:new-tab");
-    else if (d === "engine") rove.send("rove:engine-menu");
     else if (d === "window") rove.send("rove:new-window");
     else if (d === "private") rove.send("rove:new-private");
     else if (d === "history" || d === "bookmarks" || d === "downloads" || d === "sites" || d === "extensions") rove.send("rove:overlay", { kind: "drawer", panel: d });
     else if (d === "default") rove.send("rove:default");
     else if (d === "tabs") rove.send("rove:overlay", { kind: "tabs" });
     else if (d === "keys") rove.send("rove:overlay", { kind: "keys" });
+    else if (d === "settings") rove.send("rove:overlay", { kind: "settings" });
     else if (d === "zoom-in") rove.send("rove:zoom", 1);
     else if (d === "zoom-out") rove.send("rove:zoom", -1);
     else if (d === "find") { shut(); rove.send("rove:find-open", true); }
@@ -584,6 +569,33 @@ function drawMenu() {
   }));
   (was && root.querySelector(`.pop.menu [data-do="${was}"]`) || root.querySelector(".rk-menu__item"))?.focus({ preventScroll: top > 0 });
   root.querySelector(".pop.menu").scrollTop = top;
+}
+
+// ---- ≡ 설정: the switches that were rows of the menu, which with them ran past the bottom of a
+// 1280×800 window; apart from the menu as Brave's and Chrome's 설정 are. This site's own ad switch
+// stays in the site box (the lock in the address bar), where Brave keeps it too.
+const SET = { sleep: ["rove:sleep", () => state.sleep], vertical: ["rove:vertical", () => state.vertical], "hide-folded": ["rove:hide-folded", () => state.hideFolded],
+  start: ["rove:start", () => state.startLast], block: ["rove:block", () => state.block.on], cookies: ["rove:cookies", () => state.cookies.on] };
+function drawSettings() {
+  const el = document.activeElement, was = root.querySelector(".pop.settings")?.contains(el) && (Object.keys(SET).find((k) => el.hasAttribute(`data-${k}`)) || el.dataset.do);
+  const sw = (key, ico, name, more = "") => `<div class="switchrow${ico ? "" : " site"}">${ico ? icon(ico) : ""}<span>${name}</span><button class="rk-switch" role="switch" data-${key} aria-checked="${!!SET[key][1]()}" aria-label="${name}"${more}></button></div>`;
+  root.innerHTML = `<div class="scrim"></div><div class="pop menu settings rk-menu" role="dialog" aria-label="설정">
+    <div class="rk-label">탭</div>
+    ${sw("sleep", "moon", "안 쓰는 탭 재우기")}
+    ${sw("vertical", "sidebar", "세로 탭")}
+    ${state.vertical ? sw("hide-folded", "", "아이콘으로 접으면 숨기기") : ""}
+    ${state.private ? "" : sw("start", "refresh", "지난 탭으로 시작")}
+    <div class="rk-label">검색</div>
+    <button class="rk-menu__item" data-do="engine">${icon("search")}검색엔진<small class="now">${esc(state.engine || "")}</small></button>
+    ${state.block?.ready || state.cookies ? `<div class="rk-label">개인 정보</div>` : ""}
+    ${state.block?.ready ? sw("block", "shield", "광고·추적 막기") : ""}
+    ${state.cookies ? sw("cookies", "user", "다른 사이트 쿠키 막기", state.cookies.later ? ' aria-describedby="cookies-later"' : "") : ""}
+    ${state.cookies?.later ? `<div class="switchrow site" id="cookies-later"><span>Rove를 다시 켜면 바뀌어요</span></div>` : ""}
+  </div>`;
+  root.querySelector(".scrim").addEventListener("mousedown", shut);
+  for (const [key, [channel, now]] of Object.entries(SET)) root.querySelector(`[data-${key}]`)?.addEventListener("click", () => (key === "block" ? rove.send(channel, !now(), false) : rove.send(channel, !now())));
+  root.querySelector('[data-do="engine"]').addEventListener("click", () => rove.send("rove:engine-menu"));
+  (was && root.querySelector(`.pop.settings [data-${was}], .pop.settings [data-do="${was}"]`) || root.querySelector(".pop.settings button"))?.focus();
 }
 
 // ---- the shortcuts (≡ 단축키): every one is main.cjs keyAction's (test/shortcut-list.mjs checks) ----

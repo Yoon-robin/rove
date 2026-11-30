@@ -24,10 +24,10 @@ export default [
     return CHECK("address focus outline", await CS(".address", ["outline-style", "outline-width"]), "solid 2px");` },
   { js: `R.setVertical(true); await sleep(500); return CHECK("side: current tab outline", await CS(${JSON.stringify(".side " + tab)}, ["outline-style", "outline-width"]), "solid 2px");` },
   // the overlay: menu switches (on and off), the popup's edge, the drawer's chosen tab and search box
-  { js: `R.setVertical(false); await sleep(400); await FC(true, R.overlay.webContents); R.showOverlay({ kind: "menu" }); await sleep(700);
+  { js: `R.setVertical(false); await sleep(400); await FC(true, R.overlay.webContents); R.showOverlay({ kind: "settings" }); await sleep(700);
     const sw = (sel) => CSO(sel, ["border-top-style"]) .then(async (b) => b + " " + await CSO(sel, ["background-color"], "::before"));
     return [
-      CHECK("menu open", R.overlayOn?.kind, "menu"),
+      CHECK("settings open", R.overlayOn?.kind, "settings"),
       CHECK("menu edge", await CSO(".pop.menu", ["outline-style"]), "solid"),
       CHECK("switch on: edge, knob", await sw('.rk-switch[aria-checked="true"]'), "solid rgb(0, 0, 0)"),
       CHECK("switch off: edge, knob", await sw('.rk-switch[aria-checked="false"]'), "solid rgb(255, 255, 255)"),

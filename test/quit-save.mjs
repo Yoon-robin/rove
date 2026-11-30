@@ -8,7 +8,7 @@ globalThis.FS = process.mainModule.require("node:fs"); globalThis.PATH = process
 globalThis.SAVED = () => { try { return JSON.parse(FS.readFileSync(PATH.join(process.env.ROVE_HOME, "settings.json"), "utf8")); } catch { return null; } };
 globalThis.MENU = (js) => R.overlay.webContents.executeJavaScript(js);`;
 export default [
-  { js: H + `R.showOverlay({ kind: "menu" }); await sleep(600); await sleep(1000);
+  { js: H + `R.showOverlay({ kind: "settings" }); await sleep(600); await sleep(1000);
     const before = SAVED()?.start ?? "last";
     await MENU("document.querySelector('[data-start]').click()"); await sleep(50);
     const mem = R.settings.start, early = SAVED()?.start;

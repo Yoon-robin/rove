@@ -230,7 +230,7 @@ body.vertical .pop.tabfind { top: 48px; }
 .zoomrow .btn.full::before { content: ""; position: absolute; left: -7px; top: 6px; bottom: 6px; width: 1px; background: var(--rk-hud-line); }
 .menu .key, .menu .now { margin-left: auto; padding-left: 12px; color: var(--rk-faint); font-size: 12px; white-space: nowrap; }
 .pop.keys { width: 280px; outline: 0; }
-.keys .rk-label:first-child { margin-top: 4px; }
+.keys .rk-label:first-child, .settings .rk-label:first-child { margin-top: 4px; }
 .keyrow { display: flex; align-items: center; min-height: 28px; padding: 0 10px; color: var(--rk-text); font-size: 13px; }
 .keyrow kbd { font: inherit; }
 .menu .fact { display: flex; align-items: center; gap: 8px; padding: 3px 4px 3px 10px; color: var(--rk-faint); font-size: 12px; }
@@ -387,7 +387,9 @@ body.vertical .pop.tabfind { top: 48px; }
 .suggest a.sel .rk-ico { color: var(--rk-accent); }
 
 /* the drawer: history, bookmarks, downloads, on the right under the toolbar */
-.drawer { top: 84px; right: 0; bottom: 0; display: flex; flex-direction: column; width: min(440px, 100vw); background: var(--rk-page); box-shadow: inset 1px 0 0 var(--rk-line), -18px 0 40px rgb(0 0 0 / 35%); animation-name: slide; }
+.drawer { top: 84px; right: 0; bottom: 0; display: flex; flex-direction: column; width: min(440px, 100vw); background: var(--rk-page); box-shadow: inset 1px 0 0 var(--rk-line), -1px 0 0 rgb(0 0 0 / 40%), -6px 0 16px -6px rgb(0 0 0 / 30%); animation-name: slide; }
+/* it sits on the window edge as the side pillar does (docs/brand.md V5): its own line and a short fall-off; the 40px
+   shadow it had lay over the page as a grey smear, plainest on a white one */
 @keyframes slide { from { opacity: 0; transform: translateX(8px); } }
 .drawer header { display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 14px; border-bottom: 1px solid var(--rk-line); }
 .drawer header .rk-tabs { flex: 1; grid-auto-columns: auto; gap: 2px; }

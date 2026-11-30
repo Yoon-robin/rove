@@ -26,7 +26,7 @@ export default [
   { js: H + `const n = await FRAMED(false), p = await FRAMED(true);
     const blocked = (x) => x.own === "t=1" && x.header.length === 1 && x.header[0] === "" && x.js === "js:";
     return CHECK("a site's cookie stays with it, not sent nor read in another site's frame (normal, private)", blocked(n) && blocked(p), { normal: n, private: p });` },
-  { js: `R.showOverlay({ kind: "menu" }); await sleep(700);
+  { js: `R.showOverlay({ kind: "settings" }); await sleep(700);
     globalThis.ROW = () => R.overlay.webContents.executeJavaScript("(() => { const b = document.querySelector('.pop.menu [data-cookies]'); return b && { on: b.getAttribute('aria-checked'), label: b.getAttribute('aria-label'), later: document.getElementById('cookies-later')?.textContent || '' }; })()");
     const r = await ROW();
     return CHECK("≡ shows it on", r && r.on === "true" && r.label === "다른 사이트 쿠키 막기" && !r.later, r);` },

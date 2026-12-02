@@ -484,9 +484,29 @@ async function drawPass() {
 }
 
 // ---- suggestions --------------------------------------------------------------------
+// text with the words typed in it marked (B-505, as docs.neverlose.cc's search marks what matched):
+// each word found anywhere, any case; the ranges are found in the text itself and each piece escaped
+// on its own, so a match never cuts an entity in two
+function hits(text, typed) {
+  const raw = String(text ?? ""), low = raw.toLowerCase();
+  const on = new Array(raw.length).fill(false);
+  for (const w of String(typed || "").toLowerCase().split(/\s+/).filter(Boolean)) {
+    for (let at = low.indexOf(w); at >= 0; at = low.indexOf(w, at + w.length)) on.fill(true, at, at + w.length);
+  }
+  let out = "";
+  for (let i = 0; i < raw.length;) {
+    let j = i;
+    while (j < raw.length && on[j] === on[i]) j++;
+    out += on[i] ? `<span class="hit">${esc(raw.slice(i, j))}</span>` : esc(raw.slice(i, j));
+    i = j;
+  }
+  return out;
+}
 function drawSuggest() {
   const kinds = { search: "search", go: "globe", bookmark: "star", history: "clock", tab: "tabs" };
-  root.innerHTML = `<div class="pop suggest" role="listbox">${open.items.map((it, i) => `<a role="option" data-i="${i}" class="${i === open.sel ? "sel" : ""}" aria-selected="${i === open.sel}">${it.kind === "history" || it.kind === "tab" ? site(it, kinds[it.kind]) : icon(kinds[it.kind])}<b>${esc(it.title)}</b>${it.kind === "bookmark" || it.kind === "history" ? `<small>${esc(host(it.url))}</small>` : it.kind === "search" ? "<small>검색</small>" : it.kind === "tab" ? "<small>탭으로 전환</small>" : ""}</a>`).join("")}</div>`;
+  // (a search or go row is the typed text itself: nothing to mark in it)
+  const marked = (it, text) => (it.kind === "search" || it.kind === "go" ? esc(text) : hits(text, open.typed));
+  root.innerHTML = `<div class="pop suggest" role="listbox">${open.items.map((it, i) => `<a role="option" data-i="${i}" class="${i === open.sel ? "sel" : ""}" aria-selected="${i === open.sel}">${it.kind === "history" || it.kind === "tab" ? site(it, kinds[it.kind]) : icon(kinds[it.kind])}<b>${marked(it, it.title)}</b>${it.kind === "bookmark" || it.kind === "history" ? `<small>${marked(it, host(it.url))}</small>` : it.kind === "search" ? "<small>검색</small>" : it.kind === "tab" ? "<small>탭으로 전환</small>" : ""}</a>`).join("")}</div>`;
   root.querySelectorAll("a").forEach((a) => a.addEventListener("mousedown", (e) => {
     e.preventDefault();
     const it = open.items[Number(a.dataset.i)];

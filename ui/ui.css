@@ -388,6 +388,8 @@ body.vertical .pop.tabfind { top: 48px; }
 .suggest a small { flex: none; max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--rk-faint); font-size: 12px; }
 .suggest a.sel, .suggest a:hover { background: var(--rk-chosen); color: var(--rk-head); }
 .suggest a.sel .rk-ico { color: var(--rk-accent); }
+/* the words typed, where a title or a site has them (B-505) */
+.suggest a .hit { color: var(--rk-accent); }
 
 /* the drawer: history, bookmarks, downloads, on the right under the toolbar */
 .drawer { top: 84px; right: 0; bottom: 0; display: flex; flex-direction: column; width: min(440px, 100vw); background: var(--rk-page); box-shadow: inset 1px 0 0 var(--rk-line), -1px 0 0 rgb(0 0 0 / 40%), -6px 0 16px -6px rgb(0 0 0 / 30%); animation-name: slide; }

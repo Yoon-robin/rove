@@ -1560,7 +1560,7 @@ function messages() {
     win.webContents.send("rove:suggested", items, typed, inline);
     if (!items.length) { if (overlayOn?.kind === "suggest") hideOverlay(); return; }
     const height = 8 + items.length * 36;
-    showOverlay({ kind: "suggest", items, sel: 0, rect: { x: rect.x, y: rect.y, width: rect.width, height } });
+    showOverlay({ kind: "suggest", items, sel: 0, typed, rect: { x: rect.x, y: rect.y, width: rect.width, height } });
   });
   // the tabs folded to icons, the pointer resting on them: the list as wide as unfolded, laid over
   // the page (which does not move), as Brave's expand on hover; gone once the pointer is off it

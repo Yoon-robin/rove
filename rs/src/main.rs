@@ -1,27 +1,41 @@
 // Rove on Rust. The window and tabs are Rust (tao + wry over WebView2, in an environment of
 // Rove's own: engine.rs); the top bar is Rove's own ui/ as it is, talking through the same
 // rove.send/ask/on that preload.cjs gives it under Electron. Ported from main.cjs so far:
-// tabs, the address bar, back/forward/reload/stop/home, the new tab page, private windows.
+// tabs (kept and brought back, asleep until looked at), the address bar, back/forward/reload/
+// stop/home, the new tab page, private windows, shortcuts, zoom (kept per site), find, full
+// screen, sound on and off, site icons, reopening closed tabs.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
 mod engine;
+mod keys;
+mod store;
 
 use std::path::PathBuf;
 
 use address::{ENGINES, HOME};
 use engine::{Env, Guard, Rules};
+use keys::{Action, Mods};
 use serde_json::{json, Value};
+use store::Store;
 use tao::{
     dpi::{LogicalPosition, LogicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    window::{Window, WindowBuilder},
+    window::{Fullscreen, Window, WindowBuilder},
+};
+use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
+use windows::{
+    core::{Interface, BOOL, HSTRING},
+    Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT},
 };
 use wry::{http::Request, NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 const TOP: f64 = 84.0; // tab strip 40 + toolbar 44, as main.cjs
+const FIND: f64 = 44.0; // the find row under the toolbar, while open
 const BAR: &str = "rove://ui/index.html";
+const ZOOMS: [f64; 17] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
+const CLOSED_KEPT: usize = 25;
 
 // window.rove for the top bar only (the IPC handler drops anything not from it)
 const SHIM: &str = r#"(() => {
@@ -47,15 +61,28 @@ enum Ev {
     Load(u32, bool, String),
     Open(String),
     Go(u32, String),
+    Key(Action),
+    Found(u32),
+    Full(u32),
+    Sound,
+    Icon(u32, Option<String>),
+    Zoomed,
+}
+
+// a tab's page; a tab brought back from last time has none until it is looked at
+struct View {
+    web: WebView,
+    guard: Guard,
+    find: Option<ICoreWebView2Find>,
 }
 
 struct Tab {
     id: u32,
-    view: WebView,
-    guard: Guard,
+    view: Option<View>,
     title: String,
     url: String,
     loading: bool,
+    icon: Option<String>,
 }
 
 struct App {
@@ -69,17 +96,32 @@ struct App {
     env: Env,
     ui: PathBuf,
     proxy: EventLoopProxy<Ev>,
+    store: Store,
+    settings: Value,
+    closed: Vec<String>,
+    find_open: bool,
+    find_words: String,
+    full_tab: bool, // a page's own full screen (a video): the bar is gone too
+}
+
+fn err(e: windows::core::Error) -> wry::Error {
+    wry::Error::WebView2Error(e.into())
 }
 
 fn main() -> wry::Result<()> {
     let private = std::env::args().any(|a| a == "--private");
-    // what Windows hands over: the first address (a link opened with Rove), else the new tab page
-    let start = std::env::args().skip(1).find(|a| !a.starts_with("--")).and_then(|a| address::to_url(&a, ENGINES[0].2)).unwrap_or_else(|| HOME.into());
+    // what Windows hands over: the first address (a link opened with Rove)
+    let asked = std::env::args().skip(1).find(|a| !a.starts_with("--")).and_then(|a| address::to_url(&a, ENGINES[0].2));
     // ui/ next to the exe, else the source tree's (cargo run)
     let ui = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("ui"))).filter(|d| d.join("index.html").is_file())
         .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../ui")));
     let data = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from).join("Rove-rs");
-    let env = engine::environment(&data, "").map_err(|e| wry::Error::WebView2Error(e.into()))?;
+    let env = engine::environment(&data, "").map_err(err)?;
+    let store = Store::new(&data);
+    let mut settings = store.load("settings.json");
+    if !settings.is_object() {
+        settings = json!({});
+    }
 
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -104,13 +146,31 @@ fn main() -> wry::Result<()> {
             .with_incognito(private)
             .build_as_child(&window)?
     };
-    let bar = Guard::new(&top.webview(), &env, Rules { ui: ui.clone(), top: true, newtab: Box::new(String::new), go: Box::new(|_| {}) })
-        .map_err(|e| wry::Error::WebView2Error(e.into()))?;
+    let bar = Guard::new(&top.webview(), &env, Rules { ui: ui.clone(), top: true, newtab: Box::new(String::new), go: Box::new(|_| {}) }).map_err(err)?;
+    hook_keys(&top, &proxy, true).map_err(err)?;
     bar.open(BAR);
     top.load_url(BAR)?;
 
-    let mut app = App { window, top, _bar: bar, tabs: Vec::new(), active: None, next: 1, private, env, ui, proxy };
-    app.new_tab(&start)?;
+    let mut app = App {
+        window, top, _bar: bar, tabs: Vec::new(), active: None, next: 1, private, env, ui, proxy, store, settings,
+        closed: Vec::new(), find_open: false, find_words: String::new(), full_tab: false,
+    };
+    // last time's tabs (a private window starts empty), asleep but the one that was in front
+    let kept = if private { Value::Null } else { app.store.load("tabs.json") };
+    let urls: Vec<String> = kept["urls"].as_array().map(|a| a.iter().filter_map(|u| u.as_str().map(String::from)).collect()).unwrap_or_default();
+    let front = (kept["active"].as_u64().unwrap_or(0) as usize).min(urls.len().saturating_sub(1));
+    for (i, u) in urls.iter().enumerate() {
+        let title = kept["titles"][i].as_str().unwrap_or("").to_string();
+        app.add_asleep(u, title);
+        if i == front && asked.is_none() {
+            app.select(app.tabs[i].id);
+        }
+    }
+    match asked {
+        Some(u) => app.new_tab(&u)?,
+        None if app.tabs.is_empty() => app.new_tab(HOME)?,
+        None => {}
+    }
     app.layout();
 
     event_loop.run(move |event, _, flow| {
@@ -131,16 +191,88 @@ fn main() -> wry::Result<()> {
     });
 }
 
+// Rove's shortcuts in this view, before the page (or the bar) gets them
+fn hook_keys(view: &WebView, proxy: &EventLoopProxy<Ev>, from_bar: bool) -> windows::core::Result<()> {
+    let p = proxy.clone();
+    let mut token = 0i64;
+    unsafe {
+        view.controller().add_AcceleratorKeyPressed(&AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+            args.KeyEventKind(&mut kind)?;
+            if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN && kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN {
+                return Ok(());
+            }
+            let mut vk = 0u32;
+            args.VirtualKey(&mut vk)?;
+            let down = |k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
+            let m = Mods { ctrl: down(VK_CONTROL), shift: down(VK_SHIFT), alt: down(VK_MENU) };
+            if let Some(a) = keys::action(vk, m, from_bar) {
+                args.SetHandled(true)?;
+                let _ = p.send_event(Ev::Key(a));
+            }
+            Ok(())
+        })), &mut token)?;
+    }
+    Ok(())
+}
+
+fn host(url: &str) -> Option<&str> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty())
+}
+
+fn base64(b: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for i in 0..4 {
+            out.push(if i <= c.len() { T[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+fn read_all(s: &windows::Win32::System::Com::IStream) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut buf = [0u8; 8192];
+    loop {
+        let mut got = 0u32;
+        let hr = unsafe { s.Read(buf.as_mut_ptr().cast(), buf.len() as u32, Some(&mut got)) };
+        if hr.is_err() || got == 0 {
+            return out;
+        }
+        out.extend_from_slice(&buf[..got as usize]);
+    }
+}
+
 impl App {
     fn engine(&self) -> (&'static str, &'static str, &'static str) {
-        ENGINES[0]
+        let key = self.settings["engine"].as_str().unwrap_or("");
+        ENGINES.iter().copied().find(|e| e.0 == key).unwrap_or(ENGINES[0])
+    }
+
+    fn add_asleep(&mut self, url: &str, title: String) {
+        let id = self.next;
+        self.next += 1;
+        self.tabs.push(Tab { id, view: None, title, url: url.into(), loading: false, icon: None });
     }
 
     fn new_tab(&mut self, url: &str) -> wry::Result<()> {
-        let id = self.next;
-        self.next += 1;
-        let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
-        let view = WebViewBuilder::new()
+        self.add_asleep(url, "새 탭".into());
+        let id = self.next - 1;
+        self.select(id);
+        Ok(())
+    }
+
+    // a tab's page, made the first time it is looked at
+    fn wake(&mut self, id: u32) -> wry::Result<()> {
+        let Some(i) = self.tabs.iter().position(|t| t.id == id && t.view.is_none()) else { return Ok(()) };
+        let url = self.tabs[i].url.clone();
+        let p = |_: ()| self.proxy.clone();
+        let (p1, p2, p3, p4) = (p(()), p(()), p(()), p(()));
+        let web = WebViewBuilder::new()
             .with_environment(self.env.clone())
             .with_document_title_changed_handler(move |t| { let _ = p1.send_event(Ev::Title(id, t)); })
             .with_on_page_load_handler(move |e, u| { let _ = p2.send_event(Ev::Load(id, matches!(e, PageLoadEvent::Started), u)); })
@@ -149,18 +281,61 @@ impl App {
             .with_visible(false)
             .build_as_child(&self.window)?;
         let private = self.private;
-        let guard = Guard::new(&view.webview(), &self.env, Rules {
+        let name = self.engine().1;
+        let guard = Guard::new(&web.webview(), &self.env, Rules {
             ui: self.ui.clone(),
             top: false,
-            newtab: Box::new(move || json!({ "engine": ENGINES[0].1, "private": private, "sites": [], "links": [] }).to_string()),
+            newtab: Box::new(move || json!({ "engine": name, "private": private, "sites": [], "links": [] }).to_string()),
             // the new tab page's search box: go?q= is taken, not loaded (as main.cjs's will-navigate)
             go: Box::new(move |q| { let _ = p4.send_event(Ev::Go(id, q)); }),
-        }).map_err(|e| wry::Error::WebView2Error(e.into()))?;
-        guard.open(url);
-        view.load_url(url)?;
-        self.tabs.push(Tab { id, view, guard, title: "새 탭".into(), url: url.into(), loading: true });
-        self.select(id);
+        }).map_err(err)?;
+        hook_keys(&web, &self.proxy, false).map_err(err)?;
+        let find = self.hook_page(&web, id).map_err(err)?;
+        guard.open(&url);
+        web.load_url(&url)?;
+        self.tabs[i].loading = true;
+        self.tabs[i].view = Some(View { web, guard, find });
         Ok(())
+    }
+
+    // what Rove follows in a page: its full screen, its sound, its icon, its zoom, find
+    fn hook_page(&self, web: &WebView, id: u32) -> windows::core::Result<Option<ICoreWebView2Find>> {
+        let w = web.webview();
+        let mut token = 0i64;
+        let p = || self.proxy.clone();
+        unsafe {
+            // F12 opens a page's DevTools, as in Electron Rove
+            w.Settings()?.SetAreDevToolsEnabled(true)?;
+            let q = p();
+            w.add_ContainsFullScreenElementChanged(&ContainsFullScreenElementChangedEventHandler::create(Box::new(move |_, _| { let _ = q.send_event(Ev::Full(id)); Ok(()) })), &mut token)?;
+            let w8 = w.cast::<ICoreWebView2_8>()?;
+            let q = p();
+            w8.add_IsDocumentPlayingAudioChanged(&IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |_, _| { let _ = q.send_event(Ev::Sound); Ok(()) })), &mut token)?;
+            let q = p();
+            w8.add_IsMutedChanged(&IsMutedChangedEventHandler::create(Box::new(move |_, _| { let _ = q.send_event(Ev::Sound); Ok(()) })), &mut token)?;
+            // the icon as data: (from the engine's own copy), so the bar never asks the site for it
+            let q = p();
+            w.cast::<ICoreWebView2_15>()?.add_FaviconChanged(&FaviconChangedEventHandler::create(Box::new(move |sender, _| {
+                let Some(sender) = sender else { return Ok(()) };
+                let q = q.clone();
+                sender.cast::<ICoreWebView2_15>()?.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &GetFaviconCompletedHandler::create(Box::new(move |hr, s| {
+                    let png = s.filter(|_| hr.is_ok()).map(|s| read_all(&s)).filter(|b| !b.is_empty() && b.len() < 200_000);
+                    let _ = q.send_event(Ev::Icon(id, png.map(|b| format!("data:image/png;base64,{}", base64(&b)))));
+                    Ok(())
+                })))?;
+                Ok(())
+            })), &mut token)?;
+            let q = p();
+            web.controller().add_ZoomFactorChanged(&ZoomFactorChangedEventHandler::create(Box::new(move |_, _| { let _ = q.send_event(Ev::Zoomed); Ok(()) })), &mut token)?;
+            // find in page: WebView2's own, its dialog kept away (the bar has the find row)
+            let Ok(w28) = w.cast::<ICoreWebView2_28>() else { return Ok(None) };
+            let find = w28.Find()?;
+            let q = p();
+            find.add_MatchCountChanged(&FindMatchCountChangedEventHandler::create(Box::new(move |_, _| { let _ = q.send_event(Ev::Found(id)); Ok(()) })), &mut token)?;
+            let q = p();
+            find.add_ActiveMatchIndexChanged(&FindActiveMatchIndexChangedEventHandler::create(Box::new(move |_, _| { let _ = q.send_event(Ev::Found(id)); Ok(()) })), &mut token)?;
+            Ok(Some(find))
+        }
     }
 
     fn tab(&self, id: u32) -> Option<&Tab> {
@@ -169,10 +344,19 @@ impl App {
     fn front(&self) -> Option<&Tab> {
         self.active.and_then(|id| self.tab(id))
     }
+    fn front_view(&self) -> Option<&View> {
+        self.front().and_then(|t| t.view.as_ref())
+    }
 
     fn select(&mut self, id: u32) {
         if self.tab(id).is_none() {
             return;
+        }
+        if let Err(e) = self.wake(id) {
+            eprintln!("rove: {e}");
+        }
+        if self.active != Some(id) {
+            self.find_words.clear(); // a find is its tab's: the next one starts over
         }
         self.active = Some(id);
         self.layout();
@@ -181,9 +365,19 @@ impl App {
 
     fn close(&mut self, id: u32) {
         let Some(i) = self.tabs.iter().position(|t| t.id == id) else { return };
-        self.tabs.remove(i);
+        let t = self.tabs.remove(i);
+        if t.url != HOME {
+            self.closed.push(t.url);
+            if self.closed.len() > CLOSED_KEPT {
+                self.closed.remove(0);
+            }
+        }
         if self.active == Some(id) {
-            self.active = self.tabs.get(i).or(self.tabs.last()).map(|t| t.id);
+            if let Some(next) = self.tabs.get(i).or(self.tabs.last()).map(|t| t.id) {
+                self.select(next);
+                return;
+            }
+            self.active = None;
         }
         self.layout();
         self.tell();
@@ -194,48 +388,201 @@ impl App {
         if how == Some("tab") || self.front().is_none() {
             return self.new_tab(&url);
         }
-        if let Some(t) = self.front() {
-            t.guard.open(&url);
-            t.view.load_url(&url)?;
+        if let Some(v) = self.front_view() {
+            v.guard.open(&url);
+            v.web.load_url(&url)?;
         }
         Ok(())
+    }
+
+    fn focus_address(&self, text: Option<&str>) {
+        let _ = self.top.focus();
+        self.emit("rove:focus-address", json!([text]));
+    }
+    // the page, or the address bar over a new tab page (main.cjs focusTab)
+    fn focus_tab(&self) {
+        match self.front() {
+            Some(t) if t.url == HOME => self.focus_address(None),
+            Some(t) => { if let Some(v) = &t.view { let _ = v.web.focus(); } }
+            None => {}
+        }
+    }
+
+    fn top_height(&self) -> f64 {
+        if self.full_tab { 0.0 } else { TOP + if self.find_open { FIND } else { 0.0 } }
     }
 
     fn layout(&self) {
         let size = self.window.inner_size().to_logical::<f64>(self.window.scale_factor());
         let rect = |y: f64, h: f64| Rect { position: LogicalPosition::new(0.0, y).into(), size: LogicalSize::new(size.width, h.max(0.0)).into() };
-        if let Err(e) = self.top.set_bounds(rect(0.0, TOP)) {
+        let top = self.top_height();
+        let shown = self.top.set_bounds(rect(0.0, top)).and_then(|_| self.top.set_visible(top > 0.0));
+        if let Err(e) = shown {
             eprintln!("rove: {e}");
         }
         for t in &self.tabs {
+            let Some(v) = &t.view else { continue };
             let on = Some(t.id) == self.active;
-            let shown = if on { t.view.set_bounds(rect(TOP, size.height - TOP)).and_then(|_| t.view.set_visible(true)) } else { t.view.set_visible(false) };
+            let shown = if on { v.web.set_bounds(rect(top, size.height - top)).and_then(|_| v.web.set_visible(true)) } else { v.web.set_visible(false) };
             if let Err(e) = shown {
                 eprintln!("rove: {e}");
             }
         }
     }
 
+    fn zoom_of(&self) -> f64 {
+        let mut z = 1.0;
+        if let Some(v) = self.front_view() {
+            unsafe { let _ = v.web.controller().ZoomFactor(&mut z); }
+        }
+        z
+    }
+
+    // one step up or down the Chrome levels (0: back to 100%), kept for the site
+    fn zoom(&mut self, step: i32) {
+        let Some(t) = self.front() else { return };
+        let Some(v) = &t.view else { return };
+        let now = self.zoom_of();
+        let i = ZOOMS.iter().position(|l| *l >= now - 0.001).unwrap_or(ZOOMS.len() - 1) as i32;
+        let to = if step == 0 { 1.0 } else { ZOOMS[(i + step).clamp(0, ZOOMS.len() as i32 - 1) as usize] };
+        unsafe { let _ = v.web.controller().SetZoomFactor(to); }
+        if let (Some(h), false) = (host(&t.url).map(String::from), self.private) {
+            let zooms = &mut self.settings["zoom"];
+            if !zooms.is_object() {
+                *zooms = json!({});
+            }
+            let m = zooms.as_object_mut().unwrap();
+            if (to - 1.0).abs() < 0.001 { m.remove(&h); } else { m.insert(h, json!(to)); }
+            self.store.save("settings.json", &self.settings);
+        }
+        self.tell();
+    }
+
+    // a page come in: the zoom kept for its site, else 100% (WebView2 keeps one zoom per view)
+    fn keep_zoom(&self, id: u32) {
+        let Some(t) = self.tab(id) else { return };
+        let Some(v) = &t.view else { return };
+        let z = host(&t.url).and_then(|h| self.settings["zoom"][h].as_f64()).unwrap_or(1.0);
+        unsafe {
+            let c = v.web.controller();
+            let mut now = 1.0;
+            let _ = c.ZoomFactor(&mut now);
+            if (now - z).abs() > 0.001 {
+                let _ = c.SetZoomFactor(z);
+            }
+        }
+    }
+
+    fn set_find(&mut self, open: bool) {
+        self.find_open = open;
+        if !open {
+            self.find_words.clear();
+            for t in &self.tabs {
+                if let Some(f) = t.view.as_ref().and_then(|v| v.find.as_ref()) {
+                    unsafe { let _ = f.Stop(); }
+                }
+            }
+        }
+        self.layout();
+        self.tell();
+        if open {
+            let _ = self.top.focus();
+            self.emit("rove:focus-find", json!([]));
+        }
+    }
+
+    fn find(&mut self, text: &str, forward: bool, next: bool) {
+        let Some(f) = self.front_view().and_then(|v| v.find.clone()) else { return };
+        if text.is_empty() {
+            self.find_words.clear();
+            unsafe { let _ = f.Stop(); }
+            self.emit("rove:found", json!([{ "at": 0, "of": 0 }]));
+            return;
+        }
+        unsafe {
+            if text == self.find_words {
+                // the same words again (the row opened over words already there): where it is, not on
+                if next {
+                    let _ = if forward { f.FindNext() } else { f.FindPrevious() };
+                }
+                return;
+            }
+            self.find_words = text.to_string();
+            let Ok(options) = self.env.cast::<ICoreWebView2Environment15>().and_then(|e| e.CreateFindOptions()) else { return };
+            let _ = options.SetFindTerm(&HSTRING::from(text));
+            let _ = options.SetShouldHighlightAllMatches(true);
+            let _ = options.SetSuppressDefaultFindDialog(true);
+            let _ = f.Start(&options, &FindStartCompletedHandler::create(Box::new(|_| Ok(()))));
+        }
+    }
+
+    fn find_again(&mut self, forward: bool) {
+        if !self.find_open || self.find_words.is_empty() {
+            return self.set_find(true);
+        }
+        let words = self.find_words.clone();
+        self.find(&words, forward, true);
+    }
+
+    fn full(&mut self) {
+        // F11: the window's full screen (a page's own ends with it)
+        self.full_tab = false;
+        let on = self.window.fullscreen().is_none();
+        self.window.set_fullscreen(on.then_some(Fullscreen::Borderless(None)));
+        self.layout();
+        self.tell();
+    }
+
+    fn sound(&self, t: &Tab) -> Value {
+        let Some(v) = &t.view else { return Value::Null };
+        let (mut muted, mut playing) = (BOOL(0), BOOL(0));
+        unsafe {
+            if let Ok(w8) = v.web.webview().cast::<ICoreWebView2_8>() {
+                let _ = w8.IsMuted(&mut muted);
+                let _ = w8.IsDocumentPlayingAudio(&mut playing);
+            }
+        }
+        if muted.as_bool() { json!("muted") } else if playing.as_bool() { json!("on") } else { Value::Null }
+    }
+
+    fn mute(&self, id: u32) {
+        let Some(v) = self.tab(id).and_then(|t| t.view.as_ref()) else { return };
+        unsafe {
+            if let Ok(w8) = v.web.webview().cast::<ICoreWebView2_8>() {
+                let mut muted = BOOL(0);
+                let _ = w8.IsMuted(&mut muted);
+                let _ = w8.SetIsMuted(!muted.as_bool());
+            }
+        }
+    }
+
+    fn move_tab(&mut self, id: u32, to: usize) {
+        let Some(from) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to.min(self.tabs.len()), t);
+        self.tell();
+    }
+
     // the snapshot ui.js draws from: main.cjs's, with what is not here yet off or empty
     fn state(&self) -> Value {
-        let (back, forward) = self.front().map_or((false, false), |t| history(&t.view));
+        let (back, forward) = self.front_view().map_or((false, false), |v| history(&v.web));
         let (key, name, _) = self.engine();
         json!({
             "tabs": self.tabs.iter().map(|t| json!({
-                "id": t.id, "title": t.title, "url": t.url, "favicon": null, "loading": t.loading,
-                "crashed": false, "asleep": false, "pinned": false, "readable": false, "reader": false,
-                "group": null, "sound": null, "shown": null,
+                "id": t.id, "title": t.title, "url": t.url, "favicon": t.icon, "loading": t.loading,
+                "crashed": false, "asleep": t.view.is_none(), "pinned": false, "readable": false, "reader": false,
+                "group": null, "sound": self.sound(t), "shown": null,
             })).collect::<Vec<_>>(),
             "active": self.active,
             "canBack": back, "canForward": forward,
-            "starred": false, "zoom": 100, "findOpen": false,
-            "downloads": [], "full": false, "version": env!("CARGO_PKG_VERSION"), "update": null, "ask": null,
+            "starred": false, "zoom": (self.zoom_of() * 100.0).round(), "findOpen": self.find_open,
+            "downloads": [], "full": self.full_tab, "version": env!("CARGO_PKG_VERSION"), "update": null, "ask": null,
             "block": { "ready": false, "on": false, "site": "", "siteOn": false, "count": 0 },
             "isDefault": true, "pass": null, "sleep": false,
-            "cookies": { "on": false, "later": false }, "startLast": false, "engine": name,
+            "cookies": { "on": false, "later": false }, "startLast": true, "engine": name,
             "search": { "engine": key, "privateEngine": "", "off": [], "engines": ENGINES.iter().map(|(k, n, _)| [k, n]).collect::<Vec<_>>() },
             "split": null, "paired": [], "groups": [], "vertical": false, "narrow": false, "hideFolded": false,
-            "frame": { "top": TOP, "left": 0 }, "private": self.private, "page": null,
+            "frame": { "top": self.top_height(), "left": 0 }, "private": self.private, "page": null,
         })
     }
 
@@ -249,6 +596,65 @@ impl App {
         self.emit("rove:state", json!([self.state()]));
         let title = self.front().map_or("Rove", |t| t.title.as_str());
         self.window.set_title(&format!("{title}{} - Rove", if self.private { " · 비공개" } else { "" }));
+        // kept for next time (main.cjs tabs.json); a private window keeps nothing
+        if !self.private && !self.tabs.is_empty() {
+            let at = self.tabs.iter().position(|t| Some(t.id) == self.active).unwrap_or(0);
+            self.store.save("tabs.json", &json!({
+                "urls": self.tabs.iter().map(|t| &t.url).collect::<Vec<_>>(),
+                "titles": self.tabs.iter().map(|t| &t.title).collect::<Vec<_>>(),
+                "active": at,
+            }));
+        }
+    }
+
+    fn key(&mut self, a: Action) -> wry::Result<()> {
+        match a {
+            Action::NewTab => { self.new_tab(HOME)?; self.focus_address(None) }
+            Action::ReopenClosed => { if let Some(u) = self.closed.pop() { self.new_tab(&u)? } }
+            Action::CloseTab => { if let Some(id) = self.active { self.close(id); self.focus_tab() } }
+            Action::Step(d) => {
+                let n = self.tabs.len() as i32;
+                if let Some(i) = self.tabs.iter().position(|t| Some(t.id) == self.active) {
+                    let id = self.tabs[((i as i32 + d).rem_euclid(n.max(1))) as usize].id;
+                    self.select(id);
+                    self.focus_tab();
+                }
+            }
+            Action::Nth(n) => {
+                let t = if n == 8 { self.tabs.last() } else { self.tabs.get(n) };
+                if let Some(id) = t.map(|t| t.id) { self.select(id); self.focus_tab() }
+            }
+            Action::FocusAddress => self.focus_address(None),
+            Action::SearchAddress => self.focus_address(Some("?")),
+            Action::FocusPage => { if let Some(v) = self.front_view() { v.web.focus()? } }
+            Action::Reload(hard) => self.reload(hard)?,
+            Action::Back => self.history_step(true)?,
+            Action::Forward => self.history_step(false)?,
+            Action::Home => self.go(HOME, None)?,
+            Action::Find => self.set_find(true),
+            Action::FindAgain(forward) => self.find_again(forward),
+            Action::Zoom(step) => self.zoom(step),
+            Action::Full => self.full(),
+            Action::DevTools => { if let Some(v) = self.front_view() { unsafe { v.web.webview().OpenDevToolsWindow() }.map_err(err)? } }
+        }
+        Ok(())
+    }
+
+    fn reload(&self, hard: bool) -> wry::Result<()> {
+        let Some(v) = self.front_view() else { return Ok(()) };
+        if !hard {
+            return v.web.reload();
+        }
+        unsafe {
+            v.web.webview().CallDevToolsProtocolMethod(&HSTRING::from("Page.reload"), &HSTRING::from(r#"{"ignoreCache":true}"#), &CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(()))))
+        }.map_err(err)
+    }
+
+    // ICoreWebView2 itself: wry has no back/forward/stop of its own
+    fn history_step(&self, back: bool) -> wry::Result<()> {
+        let Some(v) = self.front_view() else { return Ok(()) };
+        let w = v.web.webview();
+        unsafe { if back { w.GoBack() } else { w.GoForward() } }.map_err(err)
     }
 
     fn on(&mut self, ev: Ev) -> wry::Result<()> {
@@ -262,7 +668,13 @@ impl App {
             Ev::Load(id, started, url) => {
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                     t.loading = started;
+                    if t.url != url && started {
+                        t.icon = None;
+                    }
                     t.url = url;
+                }
+                if !started {
+                    self.keep_zoom(id);
                 }
                 self.tell();
             }
@@ -273,6 +685,37 @@ impl App {
                     self.select(id);
                     self.go(&q, None)?;
                 }
+            }
+            Ev::Key(a) => self.key(a)?,
+            Ev::Found(id) => {
+                if self.active == Some(id) {
+                    if let Some(f) = self.front_view().and_then(|v| v.find.as_ref()) {
+                        let (mut at, mut of) = (0i32, 0i32);
+                        unsafe {
+                            let _ = f.ActiveMatchIndex(&mut at);
+                            let _ = f.MatchCount(&mut of);
+                        }
+                        // from 1, as the bar's (-1: none)
+                        self.emit("rove:found", json!([{ "at": at.max(0), "of": of.max(0) }]));
+                    }
+                }
+            }
+            Ev::Full(id) => {
+                let mut on = BOOL(0);
+                if let Some(v) = self.tab(id).and_then(|t| t.view.as_ref()) {
+                    unsafe { let _ = v.web.webview().ContainsFullScreenElement(&mut on); }
+                }
+                self.full_tab = on.as_bool() && self.active == Some(id);
+                self.window.set_fullscreen(self.full_tab.then_some(Fullscreen::Borderless(None)));
+                self.layout();
+                self.tell();
+            }
+            Ev::Sound | Ev::Zoomed => self.tell(),
+            Ev::Icon(id, icon) => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    t.icon = icon;
+                }
+                self.tell();
             }
             Ev::Ipc(body) => self.ipc(&body)?,
         }
@@ -291,27 +734,42 @@ impl App {
             self.top.evaluate_script(&format!("window.__rove && __rove.reply({ask}, {answer})"))?;
             return Ok(());
         }
-        let front = self.front().map(|t| t.view.webview());
         match name {
             "rove:new-tab" => {
                 let url = arg(0).as_str().and_then(|u| address::to_url(u, self.engine().2)).unwrap_or_else(|| HOME.into());
                 let home = url == HOME;
                 self.new_tab(&url)?;
                 if home {
-                    self.top.focus()?;
-                    self.emit("rove:focus-address", json!([]));
+                    self.focus_address(None);
                 }
             }
             "rove:select" => { if let Some(id) = id_arg() { self.select(id) } }
             "rove:close" => { if let Some(id) = id_arg() { self.close(id) } }
             "rove:go" => { let text = arg(0).as_str().unwrap_or("").to_string(); self.go(&text, arg(1).as_str())? }
+            // a suggestion picked under the address bar: there, in a new tab, or the open tab it names
+            "rove:open" => {
+                let url = arg(0).as_str().unwrap_or("").to_string();
+                match (arg(1), arg(2).as_u64().and_then(|n| u32::try_from(n).ok())) {
+                    (Value::Bool(false) | Value::Null, Some(tab)) if self.tab(tab).is_some() => self.select(tab),
+                    (Value::Bool(false) | Value::Null, _) => self.go(&url, None)?,
+                    _ => self.new_tab(&url)?,
+                }
+            }
             "rove:home" => self.go(HOME, None)?,
-            "rove:reload" => { if let Some(t) = self.front() { t.view.reload()? } }
-            // ICoreWebView2 itself: wry has no back/forward/stop of its own
-            "rove:back" => { if let Some(w) = front { unsafe { w.GoBack() }.map_err(|e| wry::Error::WebView2Error(e.into()))? } }
-            "rove:forward" => { if let Some(w) = front { unsafe { w.GoForward() }.map_err(|e| wry::Error::WebView2Error(e.into()))? } }
-            "rove:stop" => { if let Some(w) = front { unsafe { w.Stop() }.map_err(|e| wry::Error::WebView2Error(e.into()))? } }
-            "rove:focus-page" => { if let Some(t) = self.front() { t.view.focus()? } }
+            "rove:reload" => self.reload(false)?,
+            "rove:back" => self.history_step(true)?,
+            "rove:forward" => self.history_step(false)?,
+            "rove:stop" => { if let Some(v) = self.front_view() { unsafe { v.web.webview().Stop() }.map_err(err)? } }
+            "rove:focus-page" => { if let Some(v) = self.front_view() { v.web.focus()? } }
+            "rove:focus-tab" => self.focus_tab(),
+            "rove:find" => {
+                let text = arg(0).as_str().unwrap_or("").to_string();
+                self.find(&text, arg(1) != Value::Bool(false), arg(2) == Value::Bool(true));
+            }
+            "rove:find-open" => self.set_find(arg(0) == Value::Bool(true)),
+            "rove:zoom" => self.zoom(arg(0).as_i64().unwrap_or(0).clamp(-1, 1) as i32),
+            "rove:mute" => { if let Some(id) = id_arg() { self.mute(id) } }
+            "rove:move" => { if let (Some(id), Some(to)) = (id_arg(), arg(1).as_u64()) { self.move_tab(id, to as usize) } }
             _ => {} // not ported yet
         }
         Ok(())
@@ -320,11 +778,23 @@ impl App {
 
 fn history(view: &WebView) -> (bool, bool) {
     let w = view.webview();
-    let (mut back, mut forward) = (windows_core::BOOL(0), windows_core::BOOL(0));
+    let (mut back, mut forward) = (BOOL(0), BOOL(0));
     // a failed ask leaves the button off, as for a tab with nothing behind it
     unsafe {
         let _ = w.CanGoBack(&mut back);
         let _ = w.CanGoForward(&mut forward);
     }
     (back.as_bool(), forward.as_bool())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn base64_as_btoa() {
+        assert_eq!(super::base64(b""), "");
+        assert_eq!(super::base64(b"f"), "Zg==");
+        assert_eq!(super::base64(b"fo"), "Zm8=");
+        assert_eq!(super::base64(b"foo"), "Zm9v");
+        assert_eq!(super::base64(&[0xff, 0xfe, 0x00, 0x01]), "//4AAQ==");
+    }
 }

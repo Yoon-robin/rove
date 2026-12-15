@@ -2,10 +2,7 @@
 // suffix check (node.js stays a search there, here it opens), mailto:/tel:/data:.
 
 pub const HOME: &str = "rove://ui/newtab.html";
-// wry serves a custom protocol "rove" at http://rove.<path> on Windows, so rove://ui/x is
-// http://rove.ui/x inside the engine. The address bar keeps showing rove://ui/x.
-const ENGINE_UI: &str = "http://rove.ui/";
-const SHOWN_UI: &str = "rove://ui/";
+const UI: &str = "rove://ui/";
 
 pub const ENGINES: [(&str, &str, &str); 4] = [
     ("google", "Google", "https://www.google.com/search?q="),
@@ -24,7 +21,7 @@ pub fn to_url(text: &str, search: &str) -> Option<String> {
         return (!q.is_empty()).then(|| format!("{search}{}", encode(q)));
     }
     let lower = t.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file://") || lower == "about:blank" || lower.starts_with(SHOWN_UI) {
+    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("file://") || lower == "about:blank" || lower.starts_with(UI) {
         return Some(t.to_string());
     }
     let host = t.split(['/', '?', '#']).next().unwrap_or("");
@@ -44,14 +41,6 @@ pub fn to_url(text: &str, search: &str) -> Option<String> {
         return Some(format!("https://{host}{rest}"));
     }
     Some(format!("{search}{}", encode(t)))
-}
-
-// the address the engine loads for one the bar shows, and back
-pub fn to_engine(url: &str) -> String {
-    url.strip_prefix(SHOWN_UI).map_or_else(|| url.to_string(), |p| format!("{ENGINE_UI}{p}"))
-}
-pub fn to_shown(url: &str) -> String {
-    url.strip_prefix(ENGINE_UI).map_or_else(|| url.to_string(), |p| format!("{SHOWN_UI}{p}"))
 }
 
 // encodeURIComponent
@@ -104,13 +93,6 @@ mod tests {
         assert_eq!(to_url("?", G), None);
         assert_eq!(to_url("https://a.b/c", G).unwrap(), "https://a.b/c");
         assert_eq!(to_url("v1.2", G).unwrap(), format!("{G}v1.2"));
-    }
-
-    #[test]
-    fn ui_addresses_round_trip() {
-        assert_eq!(to_engine(HOME), "http://rove.ui/newtab.html");
-        assert_eq!(to_shown("http://rove.ui/newtab.html"), HOME);
-        assert_eq!(to_shown("https://example.com/"), "https://example.com/");
     }
 
     #[test]

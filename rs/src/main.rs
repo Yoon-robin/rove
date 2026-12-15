@@ -1,14 +1,16 @@
-// Rove on Rust: a first look. The window and tabs are Rust (tao + wry over WebView2);
-// the top bar is Rove's own ui/ as it is, talking through the same rove.send/ask/on
-// that preload.cjs gives it under Electron. Only part of main.cjs is here: tabs,
-// the address bar, back/forward/reload/stop/home, the new tab page, private windows.
+// Rove on Rust. The window and tabs are Rust (tao + wry over WebView2, in an environment of
+// Rove's own: engine.rs); the top bar is Rove's own ui/ as it is, talking through the same
+// rove.send/ask/on that preload.cjs gives it under Electron. Ported from main.cjs so far:
+// tabs, the address bar, back/forward/reload/stop/home, the new tab page, private windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
+mod engine;
 
-use std::{borrow::Cow, fs, path::PathBuf};
+use std::path::PathBuf;
 
 use address::{ENGINES, HOME};
+use engine::{Env, Guard, Rules};
 use serde_json::{json, Value};
 use tao::{
     dpi::{LogicalPosition, LogicalSize},
@@ -16,19 +18,14 @@ use tao::{
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
     window::{Window, WindowBuilder},
 };
-use wry::{
-    http::{header::CONTENT_TYPE, Request, Response, StatusCode},
-    NewWindowResponse, PageLoadEvent, Rect, WebContext, WebView, WebViewBuilder, WebViewExtWindows,
-};
+use wry::{http::Request, NewWindowResponse, PageLoadEvent, Rect, WebView, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
 
 const TOP: f64 = 84.0; // tab strip 40 + toolbar 44, as main.cjs
-const UI_HOST: &str = "rove.ui";
-// what a tab may load from ui/: the new tab page and what it uses; the top bar gets all of it
-const PAGE_FILES: [&str; 5] = ["newtab.html", "newtab.css", "newtab.js", "robin-ui.css", "icons.svg"];
+const BAR: &str = "rove://ui/index.html";
 
-// window.rove for the top bar only (the IPC handler drops anything not from http://rove.ui)
+// window.rove for the top bar only (the IPC handler drops anything not from it)
 const SHIM: &str = r#"(() => {
-  if (location.origin !== "http://rove.ui") return;
+  if (location.href !== "rove://ui/index.html") return;
   let n = 0;
   const wait = new Map(), subs = new Map();
   const ok = (k) => typeof k === "string" && k.startsWith("rove:");
@@ -55,6 +52,7 @@ enum Ev {
 struct Tab {
     id: u32,
     view: WebView,
+    guard: Guard,
     title: String,
     url: String,
     loading: bool,
@@ -63,11 +61,12 @@ struct Tab {
 struct App {
     window: Window,
     top: WebView,
+    _bar: Guard,
     tabs: Vec<Tab>,
     active: Option<u32>,
     next: u32,
     private: bool,
-    ctx: WebContext,
+    env: Env,
     ui: PathBuf,
     proxy: EventLoopProxy<Ev>,
 }
@@ -79,7 +78,8 @@ fn main() -> wry::Result<()> {
     // ui/ next to the exe, else the source tree's (cargo run)
     let ui = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("ui"))).filter(|d| d.join("index.html").is_file())
         .unwrap_or_else(|| PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../ui")));
-    let data = std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("Rove-rs"));
+    let data = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from).join("Rove-rs");
+    let env = engine::environment(&data, "").map_err(|e| wry::Error::WebView2Error(e.into()))?;
 
     let event_loop = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -90,26 +90,26 @@ fn main() -> wry::Result<()> {
         .build(&event_loop)
         .expect("창을 만들 수 없어요");
 
-    let mut ctx = WebContext::new(data);
     let top = {
         let p = proxy.clone();
-        let dir = ui.clone();
-        WebViewBuilder::new_with_web_context(&mut ctx)
-            .with_custom_protocol("rove".into(), move |_, req| serve(&dir, &req, true, private))
+        WebViewBuilder::new()
+            .with_environment(env.clone())
             .with_initialization_script(SHIM)
-            .with_url("rove://ui/index.html")
             .with_ipc_handler(move |req: Request<String>| {
-                if req.uri().host() == Some(UI_HOST) {
+                if req.uri().to_string() == BAR {
                     let _ = p.send_event(Ev::Ipc(req.into_body()));
                 }
             })
-            .with_navigation_handler(|url| url.starts_with("http://rove.ui/"))
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_incognito(private)
             .build_as_child(&window)?
     };
+    let bar = Guard::new(&top.webview(), &env, Rules { ui: ui.clone(), top: true, newtab: Box::new(String::new), go: Box::new(|_| {}) })
+        .map_err(|e| wry::Error::WebView2Error(e.into()))?;
+    bar.open(BAR);
+    top.load_url(BAR)?;
 
-    let mut app = App { window, top, tabs: Vec::new(), active: None, next: 1, private, ctx, ui, proxy };
+    let mut app = App { window, top, _bar: bar, tabs: Vec::new(), active: None, next: 1, private, env, ui, proxy };
     app.new_tab(&start)?;
     app.layout();
 
@@ -140,22 +140,25 @@ impl App {
         let id = self.next;
         self.next += 1;
         let (p1, p2, p3, p4) = (self.proxy.clone(), self.proxy.clone(), self.proxy.clone(), self.proxy.clone());
-        let (dir, private) = (self.ui.clone(), self.private);
-        let view = WebViewBuilder::new_with_web_context(&mut self.ctx)
-            .with_custom_protocol("rove".into(), move |_, req| serve(&dir, &req, false, private))
-            .with_url(address::to_engine(url))
+        let view = WebViewBuilder::new()
+            .with_environment(self.env.clone())
             .with_document_title_changed_handler(move |t| { let _ = p1.send_event(Ev::Title(id, t)); })
             .with_on_page_load_handler(move |e, u| { let _ = p2.send_event(Ev::Load(id, matches!(e, PageLoadEvent::Started), u)); })
             .with_new_window_req_handler(move |u, _| { let _ = p3.send_event(Ev::Open(u)); NewWindowResponse::Deny })
-            // the new tab page's search box: go?q= is taken, not loaded (as main.cjs's will-navigate)
-            .with_navigation_handler(move |u| match u.strip_prefix("http://rove.ui/go?q=") {
-                Some(q) => { if let Some(q) = address::decode(q) { let _ = p4.send_event(Ev::Go(id, q)); } false }
-                None => true,
-            })
             .with_incognito(self.private)
             .with_visible(false)
             .build_as_child(&self.window)?;
-        self.tabs.push(Tab { id, view, title: "새 탭".into(), url: url.into(), loading: true });
+        let private = self.private;
+        let guard = Guard::new(&view.webview(), &self.env, Rules {
+            ui: self.ui.clone(),
+            top: false,
+            newtab: Box::new(move || json!({ "engine": ENGINES[0].1, "private": private, "sites": [], "links": [] }).to_string()),
+            // the new tab page's search box: go?q= is taken, not loaded (as main.cjs's will-navigate)
+            go: Box::new(move |q| { let _ = p4.send_event(Ev::Go(id, q)); }),
+        }).map_err(|e| wry::Error::WebView2Error(e.into()))?;
+        guard.open(url);
+        view.load_url(url)?;
+        self.tabs.push(Tab { id, view, guard, title: "새 탭".into(), url: url.into(), loading: true });
         self.select(id);
         Ok(())
     }
@@ -192,7 +195,8 @@ impl App {
             return self.new_tab(&url);
         }
         if let Some(t) = self.front() {
-            t.view.load_url(&address::to_engine(&url))?;
+            t.guard.open(&url);
+            t.view.load_url(&url)?;
         }
         Ok(())
     }
@@ -258,11 +262,11 @@ impl App {
             Ev::Load(id, started, url) => {
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                     t.loading = started;
-                    t.url = address::to_shown(&url);
+                    t.url = url;
                 }
                 self.tell();
             }
-            Ev::Open(url) => self.new_tab(&address::to_shown(&url))?,
+            Ev::Open(url) => self.new_tab(&url)?,
             // taken from the tab's own new tab page only: a web page sent there gets nothing (main.cjs's will-navigate)
             Ev::Go(id, q) => {
                 if self.tab(id).is_some_and(|t| t.url == HOME) {
@@ -323,36 +327,4 @@ fn history(view: &WebView) -> (bool, bool) {
         let _ = w.CanGoForward(&mut forward);
     }
     (back.as_bool(), forward.as_bool())
-}
-
-// rove://ui/ (http://rove.ui/ inside the engine; wry hands the handler rove://ui/ back): files from ui/, and newtab.json
-fn serve(ui: &PathBuf, req: &Request<Vec<u8>>, top: bool, private: bool) -> Response<Cow<'static, [u8]>> {
-    let not_found = || Response::builder().status(StatusCode::NOT_FOUND).body(Cow::Borrowed(&b""[..])).unwrap();
-    if req.uri().scheme_str() != Some("rove") || req.uri().host() != Some("ui") {
-        return not_found();
-    }
-    let path = req.uri().path().trim_start_matches('/');
-    if path == "newtab.json" {
-        let body = json!({ "engine": ENGINES[0].1, "private": private, "sites": [], "links": [] }).to_string();
-        return Response::builder().header(CONTENT_TYPE, "application/json").body(Cow::Owned(body.into_bytes())).unwrap();
-    }
-    let safe = !path.is_empty() && !path.contains(['\\', ':']) && path.split('/').all(|p| !p.is_empty() && p != "." && p != "..");
-    let allowed = top || PAGE_FILES.contains(&path) || path.starts_with("fonts/");
-    if !safe || !allowed {
-        return not_found();
-    }
-    let mime = match path.rsplit('.').next() {
-        Some("html") => "text/html; charset=utf-8",
-        Some("js") => "text/javascript; charset=utf-8",
-        Some("css") => "text/css; charset=utf-8",
-        Some("svg") => "image/svg+xml",
-        Some("woff2") => "font/woff2",
-        Some("json") => "application/json",
-        Some("png") => "image/png",
-        _ => "application/octet-stream",
-    };
-    match fs::read(ui.join(path)) {
-        Ok(bytes) => Response::builder().header(CONTENT_TYPE, mime).body(Cow::Owned(bytes)).unwrap(),
-        Err(_) => not_found(),
-    }
 }

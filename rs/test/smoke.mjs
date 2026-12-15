@@ -36,7 +36,7 @@ async function until(part, js, ok, ms = 8000) {
   for (const end = Date.now() + ms; Date.now() < end; await wait(200)) if (ok((v = await run(part, js)))) break;
   return v;
 }
-const TOP = "rove.ui/index.html";
+const TOP = "rove://ui/index.html";
 // the tabs as drawn; url: the front tab's address in main's state (the bar's field keeps what is typed while it has focus)
 const BAR = `rove.ask("rove:state").then((s) => ({ tabs: [...document.querySelectorAll("#tabs [role=tab]")].map((e) => (e.getAttribute("aria-selected") === "true" ? "*" : "") + e.querySelector(".t").textContent),
   url: s.tabs.find((t) => t.id === s.active)?.url, back: !document.getElementById("back").disabled }))`;
@@ -44,6 +44,7 @@ const BAR = `rove.ask("rove:state").then((s) => ({ tabs: [...document.querySelec
 try {
   let s = await until(TOP, `typeof rove === "object" && ${BAR}`, (v) => v?.tabs?.length === 1);
   check("Rove's top bar from ui/ with rove.send/ask/on, one new tab", s?.tabs?.[0] === "*새 탭", s);
+  check("the top bar's origin is rove://ui, a scheme of its own", (await run(TOP, "location.origin")) === "rove://ui", "rove://ui");
   check("the new tab page names the engine", (await until("newtab", `document.getElementById("q").placeholder`, Boolean)) === "Google 검색 또는 주소", "Google 검색 또는 주소");
 
   await run(TOP, `document.getElementById("url").value = "example.com"; document.getElementById("address").requestSubmit(); 1`);
@@ -72,11 +73,14 @@ try {
   const left = (await views()).filter((t) => t.url.includes("localhost:1")).length;
   check("× closes the tab and its page", s?.tabs?.length === 2 && left === 0, { ...s, left });
 
-  await run("example.org", `location.href = "http://rove.ui/go?q=" + encodeURIComponent("example.net"); 1`);
+  await run("example.org", `location.href = "rove://ui/go?q=" + encodeURIComponent("example.net"); 1`);
   await wait(2500);
   s = await run(TOP, BAR);
   check("a web page sent to go?q=: stopped, nothing opened", s?.url === "https://example.org/" && s.tabs.length === 2, s);
   check("a page gets no rove", (await run("example.org", `typeof window.rove`)) === "undefined", "undefined");
+  // the engine lets a page's images ask for rove://; Rove answers them with nothing
+  const img = await run("example.org", `new Promise((r) => { const i = new Image(); i.onload = () => r("loaded"); i.onerror = () => r("blocked"); i.src = "rove://ui/icons.svg"; })`);
+  check("a web page's image of rove://ui is refused", img === "blocked", img);
   // a tab gets the new tab page's files from rove://ui/, not the top bar's (asked from a tab's own new tab page, same origin)
   await run(TOP, `document.getElementById("new").click(); 1`);
   await until("newtab", `document.readyState`, (v) => v === "complete");

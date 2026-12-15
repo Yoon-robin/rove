@@ -14,7 +14,7 @@
   "scripts": {
     "start": "electron .",
     "release": "node ../scripts/release-rove.mjs",
-    "build": "electron-packager . Rove --platform=win32 --arch=x64 --out=out --overwrite --asar --icon=rove.ico --app-copyright=yoonrobin.xyz --win32metadata.FileDescription=Rove --win32metadata.ProductName=Rove --ignore=^/out --ignore=^/test --ignore=^/tools --ignore=^/rove-256.png --ignore=^/README.md"
+    "build": "electron-packager . Rove --platform=win32 --arch=x64 --out=out --overwrite --asar --icon=rove.ico --app-copyright=yoonrobin.xyz --win32metadata.FileDescription=Rove --win32metadata.ProductName=Rove --ignore=^/out --ignore=^/rs --ignore=^/test --ignore=^/tools --ignore=^/rove-256.png --ignore=^/README.md"
   },
   "devDependencies": {
     "@electron/fuses": "2.1.3",

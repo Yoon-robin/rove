@@ -5,3 +5,4 @@ bounce.json
 adblock.cjs
 actions.preload.cjs
 dictionaries/
+rs/target/

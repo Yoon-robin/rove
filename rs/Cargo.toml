@@ -1,0 +1,21 @@
+[package]
+name = "rove"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+# Versions are pinned to releases at least two weeks old (robin's rule for new packages).
+[dependencies]
+tao = "=0.38.0"
+wry = "=0.58.2"
+windows-core = "=0.62.2"
+serde = "=1.0.228"
+serde_json = "=1.0.154"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"

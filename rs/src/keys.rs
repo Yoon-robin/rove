@@ -20,6 +20,11 @@ pub enum Action {
     Zoom(i32),       // 0: back to 100%
     Full,
     DevTools,
+    Menu,
+    TabFinder,
+    NewPrivate,
+    Print,
+    SavePage,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -53,6 +58,9 @@ pub fn action(vk: u32, m: Mods, from_bar: bool) -> Option<Action> {
     Some(match () {
         _ if c && !m.shift && key('T') => NewTab,
         _ if c && m.shift && key('T') => ReopenClosed,
+        _ if c && m.shift && key('A') => TabFinder,
+        _ if c && m.shift && key('N') => NewPrivate,
+        _ if m.alt && !c && (key('F') || key('E')) => Menu,
         _ if c && !m.shift && (key('W') || vk == F4) => CloseTab,
         _ if c && vk == TAB => Step(if m.shift { -1 } else { 1 }),
         _ if c && !m.shift && (vk == PAGE_DOWN || vk == PAGE_UP) => Step(if vk == PAGE_DOWN { 1 } else { -1 }),
@@ -66,6 +74,8 @@ pub fn action(vk: u32, m: Mods, from_bar: bool) -> Option<Action> {
         _ if m.alt && vk == RIGHT => Forward,
         _ if m.alt && vk == HOME => Home,
         _ if c && key('F') => Find,
+        _ if c && key('P') => Print,
+        _ if c && !m.shift && key('S') => SavePage,
         _ if vk == F3 || (c && key('G')) => FindAgain(!m.shift),
         _ if c && (vk == PLUS || vk == ADD) => Zoom(1),
         _ if c && (vk == MINUS || vk == SUBTRACT) => Zoom(-1),
@@ -99,6 +109,11 @@ mod tests {
         assert_eq!(action('R' as u32, CS, false), Some(Reload(true)));
         assert_eq!(action(0x74, N, false), Some(Reload(false)));
         assert_eq!(action(0x72, Mods { shift: true, ..N }, false), Some(FindAgain(false)));
+        assert_eq!(action('F' as u32, A, true), Some(Menu));
+        assert_eq!(action('A' as u32, CS, false), Some(TabFinder));
+        assert_eq!(action('N' as u32, CS, false), Some(NewPrivate));
+        assert_eq!(action('S' as u32, C, false), Some(SavePage));
+        assert_eq!(action('S' as u32, CS, false), None);
     }
 
     #[test]
@@ -107,6 +122,7 @@ mod tests {
         assert_eq!(action('C' as u32, C, false), None);
         assert_eq!(action('V' as u32, C, true), None);
         assert_eq!(action('A' as u32, N, false), None);
+        assert_eq!(action('A' as u32, C, true), None); // select all
         assert_eq!(action('W' as u32, CS, false), None); // the whole window: not here yet
     }
 }

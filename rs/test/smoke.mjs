@@ -127,6 +127,62 @@ try {
   s = await until(TOP, STATE, (v) => v?.tabs[2]?.url?.includes("example.com"));
   check("a tab dragged to the end", s?.tabs.map((t) => t.url).join(" ") === "https://example.org/ rove://ui/newtab.html https://example.com/", s?.tabs.map((t) => t.url));
 
+  // the layer over the window (overlay.html): ≡, its 설정 and 검색엔진, 탭 찾기
+  const OVER = "overlay.html", ROOT = `document.getElementById("root").innerHTML`;
+  const click = (sel) => run(OVER, `document.querySelector(${JSON.stringify(sel)}).click(); 1`);
+  await send(`rove.send("rove:overlay", { kind: "menu" })`);
+  let menu = await until(OVER, `[...document.querySelectorAll(".pop.menu .rk-menu__item")].length`, (n) => n > 5);
+  check("≡: the menu in the layer over the window", menu > 5 && (await run(OVER, `document.querySelector(".zoomrow .rk-num").textContent`)) === "100%", menu);
+  await click(`[data-do="settings"]`);
+  await until(OVER, `!!document.querySelector(".pop.settings")`, Boolean);
+  await click(`[data-do="engine"]`);
+  await until(OVER, `!!document.querySelector(".pop.search")`, Boolean);
+  await click(`[data-pick="engine:naver"]`);
+  s = await until(TOP, STATE, (v) => v?.search.engine === "naver");
+  const said = await until("newtab", `document.getElementById("q").placeholder`, (v) => v?.startsWith("Naver"));
+  check("설정 › 검색엔진: Naver picked, the new tab page says so", s?.engine === "Naver" && said === "Naver 검색 또는 주소", { engine: s?.engine, said });
+  await click(`[data-suggest="tab"]`);
+  s = await until(TOP, STATE, (v) => v?.search.off.includes("tab"));
+  check("주소창 추천: open tabs off", s?.search.off.join() === "tab", s?.search.off);
+  await click(`[data-suggest="tab"]`);
+  await click(`[data-do="back"]`);
+  await until(OVER, `!!document.querySelector(".pop.settings [data-start]")`, Boolean);
+  await click(`[data-start]`);
+  s = await until(TOP, STATE, (v) => v && !v.startLast);
+  check("설정 › 지난 탭으로 시작: off", s?.startLast === false, s?.startLast);
+  await click(`[data-start]`);
+  await until(TOP, STATE, (v) => v?.startLast);
+  await run(OVER, `document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); 1`);
+  let gone = await until(OVER, ROOT, (v) => v === "");
+  check("Esc closes it", gone === "", gone?.slice(0, 60));
+
+  await send(`rove.send("rove:overlay", { kind: "tabs" })`);
+  const found = await until(OVER, `[...document.querySelectorAll(".tabfind .item")].map((e) => e.querySelector("b").textContent)`, (v) => v?.length >= 4);
+  check("탭 찾기: the open tabs, then the closed", found?.length === 4 && found[3] === "localhost:1", found);
+  await run(OVER, `const i = document.getElementById("tq"); i.value = "example.org"; i.dispatchEvent(new Event("input")); 1`);
+  await until(OVER, `document.querySelectorAll(".tabfind .item").length`, (n) => n === 1);
+  await run(OVER, `document.getElementById("tq").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter" })); 1`);
+  s = await until(TOP, STATE, (v) => v?.tabs.find((t) => t.id === v.active)?.url === "https://example.org/");
+  check("탭 찾기: typed, Enter brings that tab up and closes", s?.tabs.find((t) => t.id === s.active)?.url === "https://example.org/" && (await until(OVER, ROOT, (v) => v === "")) === "", s?.active);
+
+  await send(`rove.send("rove:overlay", { kind: "menu" })`);
+  await until(OVER, `!!document.querySelector(".pop.menu")`, Boolean);
+  await send(`rove.send("rove:focus-page")`);
+  gone = await until(OVER, ROOT, (v) => v === "");
+  check("the keyboard on the page: closed", gone === "", gone?.slice(0, 60));
+  await send(`rove.send("rove:overlay", { kind: "drawer", panel: "history" })`);
+  await wait(500);
+  gone = await run(OVER, ROOT);
+  check("what is not ported yet does not open", gone === "", gone?.slice(0, 60));
+  await send(`rove.send("rove:select", s.tabs[2].id)`);
+  await until(TOP, STATE, (v) => v?.tabs.find((t) => t.id === v.active)?.url === "https://example.com/");
+
+  // ≡ 인쇄: the engine's print preview (last before the restart: it stays over the tab)
+  await send(`rove.send("rove:print")`);
+  let printing = false;
+  for (const end = Date.now() + 8000; !printing && Date.now() < end; await wait(300)) printing = (await views()).some((t) => t.url.startsWith("edge://print"));
+  check("인쇄: the print preview opens", printing, printing);
+
   // last time's tabs: back in the same order, the one in front awake, the others asleep
   const before = s.tabs.map((t) => t.title);
   app.kill();
@@ -136,6 +192,7 @@ try {
   check("tabs brought back on start, asleep but the front one", s?.tabs.map((t) => t.title).join() === before.join() && s.tabs.map((t) => t.asleep).join() === "true,true,false", s?.tabs.map((t) => [t.title, t.asleep]));
   const kept = await until(TOP, STATE, (v) => v?.zoom === 110 || (v && !v.tabs.find((t) => t.id === v.active).loading));
   check("the front one loads, with its site's zoom", kept?.tabs.find((t) => t.id === kept.active)?.url === "https://example.com/" && kept.zoom === 100, kept?.zoom);
+  check("the engine picked is kept", kept?.search.engine === "naver", kept?.search.engine);
 } finally {
   app.kill();
   await wait(1500);

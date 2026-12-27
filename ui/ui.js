@@ -565,9 +565,11 @@ function fillAsk(a) {
 let askPress = null;
 for (const press of ["pointerdown", "keydown"]) $("ask").addEventListener(press, (e) => {
   if (e.repeat && (e.key === "Enter" || e.key === " ")) return e.preventDefault(); // held down: one answer
-  askPress = { id: state.ask?.id };
+  askPress = { id: state.ask?.id, by: e.type };
 });
-for (const end of ["pointerup", "pointercancel", "keyup"]) addEventListener(end, () => setTimeout(() => { askPress = null; })); // after its click
+const askLeft = (by) => { if (askPress?.by === by) setTimeout(() => { askPress = null; }); }; // after its click
+for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => askLeft("pointerdown"));
+addEventListener("keyup", () => askLeft("keydown"));
 function reply(yes, keep) {
   const a = state.ask, on = askPress;
   askPress = null;

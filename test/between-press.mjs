@@ -13,7 +13,7 @@ globalThis.WANTS = (t, what) => t.view.webContents.executeJavaScript(what === "l
 export default [
   { js: H + `R.go(A + "/one"); await sleep(900); const t = R.active; WANTS(t, "location"); await sleep(300); WANTS(t, "notifications"); await sleep(400);
     const two = R.asks.map((a) => a.what[0]), first = R.asks[0].id, at = await UI("(() => { const r = document.getElementById('askYes').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()");
-    MOUSE(R.win.webContents, "mouseDown", at.x, at.y); await sleep(80); R.answer(first, false, false); await sleep(250); MOUSE(R.win.webContents, "mouseUp", at.x, at.y); await sleep(300);
+    R.win.webContents.sendInputEvent({ type: "keyDown", keyCode: "Shift" }); MOUSE(R.win.webContents, "mouseDown", at.x, at.y); await sleep(80); R.win.webContents.sendInputEvent({ type: "keyUp", keyCode: "Shift" }); await sleep(60); R.answer(first, false, false); await sleep(250); MOUSE(R.win.webContents, "mouseUp", at.x, at.y); await sleep(300);
     const left = R.asks.map((a) => a.what[0]), kept = R.grants[A] || null; MOUSE(R.win.webContents, "mouseDown", at.x, at.y); await sleep(40); MOUSE(R.win.webContents, "mouseUp", at.x, at.y); await sleep(300);
     return CHECK("a question that came under a held press is not answered, a press of its own is", two.length === 2 && left.join() === "notifications" && !kept && !R.asks.length && R.grants[A]?.notifications === true, { two, left, kept, then: R.grants[A] });` },
   { js: `const t = R.active; WANTS(t, "location"); await sleep(400); R.answer(R.asks[0].id, true, false); const had = t.once?.keys; WANTS(t, "clipboard"); R.go(B + "/two"); await sleep(900);

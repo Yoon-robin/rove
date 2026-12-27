@@ -791,12 +791,14 @@ function wire(tab) {
   });
   on("did-navigate", (e, url) => {
     if (own() && tab.w.found?.tab === tab) dropFound();
-    if (!own() || url.startsWith("data:")) return;
+    if (!own()) return;
+    leaveSite(tab, url); // sent on to another site on the way
+    tab.at = url;
+    if (url.startsWith("data:")) return;
     tab.again = null; // it came
     posted.delete(wc.id);
     const moved = hostOf(url) !== hostOf(tab.url);
-    leaveSite(tab, url); // sent on to another site on the way
-    tab.url = tab.at = url;
+    tab.url = url;
     // a page brought back whole (Back) does not say its icon again: the one it said before
     tab.favicon = tab.icons?.get(url) || null;
     tab.awake = false;

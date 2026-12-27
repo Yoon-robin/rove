@@ -20,7 +20,8 @@ export default [
     const got = { ui, ui2, page: p, frame: R.frame(), width: cb.width, saved: saved.vertical };
     return CHECK("on: the tabs at the left in every window, the page after them under one row, kept", ui.side && ui.vertical && ui.rows === 3 && ui.strip === 0 && ui.width >= 236 && ui.width <= 244 &&
       ui2.side && p.x === 240 && p.y === 44 && p.x + p.width <= cb.width && cb.width - p.x - p.width <= 12 && got.saved === true, got);` },
-  { js: `R.setNarrow(true); await sleep(800); const cb = R.win.getContentBounds(), p = PAGE(R.active), ui = await UI();
+  { js: `R.setNarrow(true); await sleep(800); for (let i = 0; i < 40 && !SAVED().narrow; i++) await sleep(50); // a change is written 0.8 s later
+    const cb = R.win.getContentBounds(), p = PAGE(R.active), ui = await UI();
     const got = { ui, page: p, saved: SAVED().narrow };
     R.setNarrow(false); await sleep(600); got.back = PAGE(R.active).x;
     return CHECK("folded to icons: the list narrow, the page wider; unfolded again", ui.narrow && ui.width <= 56 && p.x === 52 && cb.width - p.x - p.width <= 12 && got.saved === true && got.back === 240, got);` },

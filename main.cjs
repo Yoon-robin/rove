@@ -3141,7 +3141,7 @@ function askExtension({ name, allSites, wontBlock, wc }) {
 // urls: its first tabs; tab: a tab taken from another window; at: where the pointer let go of it
 const OVERLAY_PAGE = "rove://ui/overlay.html";
 // a new object each time: Electron notes the page made on it, and the next window given the same one got that page
-const ourPage = () => ({ preload: join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false });
+const ourPage = () => ({ preload: join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, additionalArguments: ["--js-flags=--expose-gc"] }); // gc: ui.js sweepWhenStill()
 // the view over a window's pages (menus, suggestions, the drawers), for the page its top just opened;
 // the window has it (w.overlay) once that page has loaded, not before
 function overlayView(w, webContents) {

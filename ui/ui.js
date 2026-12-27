@@ -274,6 +274,8 @@ function drawTabs() {
   // not the first time, nor when the whole list goes to the other side
   const was = shape && shape !== next && tabsEl.dataset.list === list && !calm.matches ? stood() : null;
   if (was) was.active = tabsEl.querySelector('.tab[aria-selected="true"]')?.dataset.id;
+  if (shape !== next) stir();
+  drew(shape !== next);
   shape = next;
   tabsEl.dataset.list = list;
   // a private window says so, at the left of the top row
@@ -582,6 +584,25 @@ $("askShut").addEventListener("click", () => reply(false, false));
 $("askOnce").addEventListener("click", () => reply(true, false));
 
 rove.on("rove:state", (s) => { state = s; drawTabs(); drawTools(); });
+// What was drawn and thrown away (styles, boxes) is cleared by JavaScript's collector, which goes by the
+// 2 MB our scripts hold and lets 60 MB of it lie. So it is asked for by hand, once some has gathered and
+// the hand and the strip have been still a while (it holds this page 10-30 ms): a collector told to run
+// more by itself does it in the middle of a tab opening. The overlay (overlay.js) is in this process: it
+// calls stir() and drew() too. (gc: main.cjs ourPage(); rs/ has none)
+const ENOUGH = 40, STILL = 2000;
+let drawn = 0, sweep = 0;
+let stirred = 0; // the last key or pointer, or change of the strip
+function stir() { stirred = performance.now(); }
+for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"]) addEventListener(kind, stir, { capture: true, passive: true });
+// much: a tab come, gone or chosen, a drawer drawn; without it, a title or an address
+function drew(much) { drawn += much ? 4 : 1; if (drawn >= ENOUGH && !sweep && globalThis.gc) sweepWhenStill(); }
+function sweepWhenStill() {
+  sweep = setTimeout(() => requestIdleCallback(() => {
+    if (performance.now() - stirred < STILL) { sweepWhenStill(); return; }
+    sweep = drawn = 0;
+    gc({ type: "major", execution: "async", flavor: "last-resort" }); // (the plain kind keeps the emptied room)
+  }), STILL);
+}
 rove.ask("rove:state").then((s) => { if (s) { state = s; drawTabs(); drawTools(); } })
   // the view over the pages (menus, suggestions), once this one is drawn: opened from here it shares this process
   .then(() => window.open("overlay.html"));

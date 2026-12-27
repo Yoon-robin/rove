@@ -20,6 +20,8 @@ const ENTER = 220, LEAVE = 90; // ui.css .enter, .leaving
 let hand = true; // the last thing used was the pointer, not a key
 addEventListener("pointerdown", () => { hand = true; }, true);
 addEventListener("keydown", () => { hand = false; }, true);
+// the window's top clears what both drew, when neither is in use (ui.js sweepWhenStill(); rs/ has no opener)
+for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"]) addEventListener(kind, () => opener?.stir(), { capture: true, passive: true });
 const MENUS = ["menu", "settings", "search", "keys"]; // one place, one after another
 let cameAt = 0, leaving = 0;
 const rowKey = (el) => el.dataset.url || el.dataset.dl || el.dataset.id || "";
@@ -37,6 +39,7 @@ function paint(html) {
   root.classList.remove("leaving");
   const was = look();
   root.innerHTML = html;
+  opener?.drew(true);
   root.dataset.kind = open.kind;
   const box = root.querySelector(".pop, .peek");
   if (!box || open.kind === "share") return; // the picker has its own (drawShare)

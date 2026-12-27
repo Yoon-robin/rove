@@ -6,6 +6,9 @@ globalThis.CHECK = (name, ok, got) => (ok ? "ok   " : "FAIL ") + name + ": " + J
 globalThis.UI = (js) => R.win.webContents.executeJavaScript(js);
 globalThis.OV = (js) => R.overlay.webContents.executeJavaScript(js);`;
 export default [
+  // 72 with one file thread, 96 with Node's four (they come with the first file written)
+  { js: `R.setNarrow(true); await new Promise((r) => setTimeout(r, 2500)); const mb = Math.round(process.mainModule.require("electron").app.getAppMetrics().find((p) => p.type === "Browser").memory.privateBytes / 1024); R.setNarrow(false);
+    return (mb < 86 ? "ok   " : "FAIL ") + "the main process alone, MB: " + mb;` },
   { js: H + `const a = R.win.webContents.getOSProcessId(), b = R.overlay.webContents.getOSProcessId(); return CHECK("one process for the two", a === b, { a, b });` },
   { js: `await UI("window.open('https://example.com/'); window.open('overlay.html'); window.open('overlay.html?x'); window.open('newtab.html'); 1"); await sleep(300);
     const got = { views: R.win.contentView.children.length, tabs: R.tabs.length }; return CHECK("nothing else opens from it", got.views === got.tabs + 1, got);` },

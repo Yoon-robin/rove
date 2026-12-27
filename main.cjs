@@ -52,6 +52,8 @@
 // 1.2 (robin 2026-11-26 "chrome 확장기능 rove에서 쓸수있게해줘야지 왜안돼"): Chrome
 // extensions (extensions.cjs) in the normal windows: added from the Chrome Web
 // Store, their buttons in the toolbar, their items in the page menu.
+// Node's file threads: four, 8 MB each, from the first file written off this thread on. Rove writes one at a time
+process.env.UV_THREADPOOL_SIZE = "1";
 const { getDomain, parse: parseHost } = require("tldts");
 const { app, BrowserWindow, WebContentsView, Menu, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, webContents } = require("electron");
 const { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } = require("node:fs");

@@ -422,17 +422,19 @@ let movingWc = null; // a page going to another window: not closed by chrome.tab
 
 // asleep: a tab that comes in sleeping (the tabs of the last run but the one in
 // front) loads nothing until it is looked at
-function pageView(ses = cur?.ses || rove()) {
-  const view = new WebContentsView({
-    // focusOnNavigation: Electron gives the keyboard to every page that opens, one behind too: what was being typed
-    // in the address bar went to it, or nowhere. Rove gives it (focusTab)
-    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: true, backgroundThrottling: true, focusOnNavigation: false },
-  });
+// focusOnNavigation: Electron gives the keyboard to every page that opens, one behind too: what was being typed
+// in the address bar went to it, or nowhere. Rove gives it (focusTab)
+const pagePrefs = (ses) => ({ session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: true, backgroundThrottling: true, focusOnNavigation: false });
+// page: one there already (what a page opened: asTab)
+function pageView(page = null) {
+  const view = new WebContentsView({ webPreferences: pagePrefs(cur?.ses || rove()), ...(page && { webContents: page }) });
   view.setBackgroundColor("#ffffff");
   return view;
 }
+// page: what a page opened (asTab). One that keeps hold of it can write there while the address asked for is still on its
+// way, so that address is not shown before the page is
 // nav: a back and forward list to bring back (navOk); the tab then comes in asleep and loads it when looked at
-function newTab(url, { background = false, asked = true, at = tabs.length, after = null, from = null, asleep = false, title = "", pinned = false, group, nav = null } = {}) {
+function newTab(url, { background = false, asked = true, at = tabs.length, after = null, from = null, asleep = false, title = "", pinned = false, group, nav = null, page = null } = {}) {
   // a link a page opens (from: that tab) goes after the ones it opened before, in order; one gone
   // to at once forgets the others' (Chromium's tab strip: a run of openers at a time)
   if (from) {
@@ -441,10 +443,10 @@ function newTab(url, { background = false, asked = true, at = tabs.length, after
     while (tabs[j + 1]?.opener === from) j++;
     after = tabs[j] || from;
   }
-  const view = pageView();
+  const view = pageView(page);
   const back = navOk(nav);
   if (back) asleep = true;
-  const tab = { id: nextId++, w: cur, view, title: title || askedTitle(url), url: url || HOME_PAGE, favicon: null, loading: !asleep, failed: null, crashed: false, seen: Date.now() };
+  const tab = { id: nextId++, w: cur, view, title: title || askedTitle(url), url: page?.opener ? "about:blank" : url || HOME_PAGE, favicon: null, loading: !asleep && !(page && BLANK.test(url)), failed: null, crashed: false, seen: Date.now() };
   if (asleep) { tab.asleep = back || { entries: [{ url: tab.url, title: tab.title }], index: 0 }; if (!title) tab.title = back?.entries[back.index].title || hostOf(tab.url) || tab.url; }
   tab.pinned = !!pinned;
   tab.opener = from;
@@ -460,11 +462,29 @@ function newTab(url, { background = false, asked = true, at = tabs.length, after
   wire(tab);
   const had = active?.view.webContents.isFocused();
   if (!background || (!active && !asleep)) select(tab); else { layout(); tell(); sayNow(); }
-  if (!asleep) view.webContents.loadURL(tab.url).catch(() => {});
+  if (!asleep && !page) view.webContents.loadURL(tab.url).catch(() => {}); // (a page's own is on its way)
   // (one nobody asked for just now, an extension's: only from the page, not from a menu or what is being typed)
   if (!background && win.isFocused() && (asked || had)) focusTab();
   return tab;
 }
+
+// What a page opens is that page's (window.open, a link or a form to a new tab): Chromium has made the window for it,
+// with its opener, its name, what the form sent and where it came from, and it is put in a tab as it is. Only its
+// address taken and opened anew, a sign-in in a tab could not say it was done, and a form arrived empty.
+const BLANK = /^(about:blank.*)?$/;
+const opensAt = (url) => webby(url) || BLANK.test(url) || /^blob:https?:/.test(url);
+// a button pressed again that opens by a name (window.open(url, "login")), or moves the one it has: that one comes
+// to the front, once for each press
+function calledAgain(wc, d) {
+  const from = d.initiator && webContents.fromFrame(d.initiator);
+  const by = from && from !== wc && (tabOf(from) || [...popups].find((p) => p.child.webContents === from));
+  if (!by || by.called === by.input || Date.now() - (by.input || 0) >= ACTIVATION_MS) return false;
+  by.called = by.input;
+  return true;
+}
+const asPopup = (ses, features, near) => ({ action: "allow", outlivesOpener: true, overrideBrowserWindowOptions: { ...popupSize(features, near), useContentSize: true, autoHideMenuBar: true, backgroundColor: "#ffffff",
+  webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } } });
+const asTab = (ses, sit) => ({ action: "allow", outlivesOpener: true, overrideBrowserWindowOptions: { webPreferences: pagePrefs(ses) }, createWindow: ({ webContents: page }) => { sit(page); return page; } });
 
 function select(tab) {
   if (!tab) return;
@@ -487,10 +507,12 @@ function select(tab) {
 // back into that view and the page loads. A tab
 // that plays sound, is shown to a site, asks something, is loading or failed
 // stays awake, and so does a page that asks to be left (beforeunload: what
-// was typed there would go).
+// was typed there would go), and one whose page another it opened may still speak to. (The one opened does sleep:
+// a sign-in left behind for half an hour is over, and every page a site opened so would stay awake with it.)
+const spokenTo = (wc) => webContents.getAllWebContents().some((c) => c.opener && webContents.fromFrame(c.opener) === wc);
 function canSleep(tab) {
   return tab !== active && !tab.asleep && !tab.awake && !tab.audible && !awakeFor(tab.url, tab.w?.private) && !tab.shownTo && !tab.loading && !tab.failed && !tab.crashed
-    && webby(tab.url) && share?.tab !== tab && fullTab !== tab && !asks.some((a) => a.tab === tab) && split?.a !== tab && split?.b !== tab;
+    && webby(tab.url) && share?.tab !== tab && fullTab !== tab && !asks.some((a) => a.tab === tab) && split?.a !== tab && split?.b !== tab && !spokenTo(tab.view.webContents);
 }
 function sleepTab(tab) {
   if (!canSleep(tab)) return false;
@@ -738,13 +760,9 @@ function wire(tab) {
     }
     // a sign-in window (window.open with a size) stays a real popup: its page
     // talks back to the opener. Not to our pages (rove://)
-    if (disposition === "new-window") {
-      if (!webby(url) && !/^about:blank/.test(url)) return { action: "deny" };
-      return { action: "allow", overrideBrowserWindowOptions: { ...popupSize(features, tab.w?.win), useContentSize: true, autoHideMenuBar: true, backgroundColor: "#ffffff",
-        webPreferences: { session: tab.w?.ses || rove(), sandbox: true, contextIsolation: true, nodeIntegration: false } } };
-    }
-    if (webby(url) || /^about:blank/.test(url)) newTab(url, { background: disposition === "background-tab", from: tab });
-    return { action: "deny" };
+    if (!opensAt(url)) return { action: "deny" };
+    if (disposition === "new-window") return asPopup(wc.session, features, tab.w?.win);
+    return asTab(wc.session, (page) => within(tab.w, () => newTab(url, { background: disposition === "background-tab", from: tab, page })));
   });
   on("did-create-window", (child, d) => {
     child.setMenu(null);
@@ -797,6 +815,7 @@ function wire(tab) {
   wc.once("destroyed", () => { posted.delete(id); blocked.delete(id); if (!tab.w.gone) within(tab.w, () => pageGone(tab, wc, was)); });
   on("did-start-navigation", (d) => {
     if (!d.isMainFrame || d.isSameDocument) return;
+    if (own() && tab !== active && calledAgain(wc, d)) { select(tab); win.focus(); focusTab(); }
     keepGoing(wc, awakeFor(d.url, tab.w?.private));
     // the page itself went on (a form sent): a password typed there may be offered to RobinPass
     tab.landed = false;
@@ -2058,6 +2077,7 @@ function downloadsTo(ses, priv = false) {
     } else if (where) d.keep = true;
     downloads.push(d);
     if (where) chooseWhere(d);
+    if (wc) setImmediate(() => leaveEmpty(wc));
     item.on("updated", (ev, state) => { d.received = item.getReceivedBytes(); d.total = item.getTotalBytes(); d.state = state === "interrupted" ? "interrupted" : "progressing"; tell(); });
     item.once("done", (ev, state) => {
       d.received = item.getReceivedBytes();
@@ -2071,6 +2091,18 @@ function downloadsTo(ses, priv = false) {
     });
     everywhere(layout); // a program waiting is asked about in every window
     tell();
+  });
+}
+// opened for a file alone, a tab or a small window has nothing to show: it goes, as in Chrome
+async function leaveEmpty(wc) {
+  if (wc.isDestroyed() || !wc.navigationHistory.getAllEntries().every((e) => BLANK.test(e.url))) return;
+  const drawn = await wc.mainFrame.executeJavaScript("!!document.body?.childNodes.length").catch(() => false); // a page wrote into it: "please wait"
+  if (drawn || wc.isDestroyed() || !BLANK.test(wc.getURL())) return;
+  const tab = tabOf(wc);
+  if (!tab) { BrowserWindow.fromWebContents(wc)?.close(); return; }
+  within(tab.w, () => {
+    tab.url = "about:blank"; // not a page to bring back (Ctrl+Shift+T)
+    if (tabs.length > 1) closeTab(tab); else go(HOME_PAGE, tab);
   });
 }
 function finish(d, state) {
@@ -2939,51 +2971,56 @@ function guardOurPages(wc) {
 // or key just before is held on the tab that opened it all (unless that site's popups are allowed, or it is
 // a 창을 내려도 계속 site, as there); a link to a new tab is a tab after that one in its window, not another
 // bare window; a sized window.open stays a popup, at the size asked; Shift+click, a new Rove window.
-function popupGoing(child, url, tab = null) {
+// It stays when that tab goes on to another page or is closed, and goes with that tab's window.
+// by: the site that tab was on then, whose answer about popups holds for it (one opened by a popup: the same)
+const popups = new Set(); // { child, tab, input }
+function popupGoing(child, url, tab = null, by = tab && topOrigin(tab)) {
   const wc = child.webContents;
+  const p = { child, tab, input: 0 };
+  popups.add(p);
+  child.once("closed", () => popups.delete(p));
   const priv = tab ? !!tab.w?.private : wc.session !== rove();
   guardOurPages(wc);
   wc.on("will-navigate", (e) => { if (/^rove:/i.test(e.url)) e.preventDefault(); });
-  let input = 0;
-  wc.on("input-event", (_e, i) => { if (activates(i)) input = Date.now(); });
+  wc.on("input-event", (_e, i) => { if (activates(i)) p.input = Date.now(); });
   wc.on("before-input-event", (_e, i) => { if (i.type === "keyDown" && i.key === "Escape" && i.control) child.close(); });
   wc.setWindowOpenHandler(({ url: to, disposition, features }) => {
-    if (!webby(to) && !/^about:blank/.test(to)) return { action: "deny" }; // rove:, file: and the like
+    if (!opensAt(to)) return { action: "deny" }; // rove:, file: and the like
     const live = !!tab?.w && !tab.w.gone && tab.w.tabs.includes(tab);
-    const clicked = Date.now() - input < ACTIVATION_MS;
-    input = 0;
-    if (!clicked && !awakeFor(wc.getURL() || url, priv) && !(live && popupsOk(tab))) {
-      if (live) within(tab.w, () => holdPopup(tab, to));
+    const clicked = Date.now() - p.input < ACTIVATION_MS;
+    p.input = 0;
+    const same = live && topOrigin(tab) === by; // gone on to another site, that tab answers for that one
+    if (!clicked && !awakeFor(wc.getURL() || url, priv) && !(same && popupsOk(tab))) {
+      if (same) within(tab.w, () => holdPopup(tab, to));
       else log(`팝업 막음: ${siteInLog(priv, wc.getURL())}`);
       return { action: "deny" };
     }
-    if (disposition === "new-window" && features) {
-      return { action: "allow", overrideBrowserWindowOptions: { ...popupSize(features, child), useContentSize: true, autoHideMenuBar: true, backgroundColor: "#ffffff",
-        webPreferences: { session: wc.session, sandbox: true, contextIsolation: true, nodeIntegration: false } } };
-    }
+    if (disposition === "new-window" && features) return asPopup(wc.session, features, child);
     // with no tab behind it (an extension's pop out, or its tab closed): the window of its kind last in
     // front, as Chrome does — not another bare window
     const kind = (w) => !!w && !w.gone && !!w.private === priv;
     const home = live ? tab.w : [priv ? cur : lastNormal].find(kind) || windows.find(kind);
-    if (disposition === "new-window" || !home) { if (webby(to)) createWindow({ priv, urls: [to] }); }
-    else within(home, () => {
-      newTab(to, { background: disposition === "background-tab", from: live ? tab : null });
+    if (disposition === "new-window" || !home) { if (webby(to)) createWindow({ priv, urls: [to] }); return { action: "deny" }; }
+    return asTab(wc.session, (page) => within(home, () => {
+      newTab(to, { background: disposition === "background-tab", from: live ? tab : null, page });
       if (disposition !== "background-tab") home.win?.focus();
-    });
-    return { action: "deny" };
+    }));
   });
   keepGoing(wc, awakeFor(url, priv));
   upgradeEnds(wc);
   // its https failed: the http page now, not Chromium's error page and then http 3 s on
   wc.on("did-fail-load", (e, code, what, at, isMainFrame) => { if (isMainFrame) httpFallBack(wc, code === -3 ? "ok" : false); });
-  wc.on("did-start-navigation", (d) => { if (d.isMainFrame && !d.isSameDocument) keepGoing(wc, awakeFor(d.url, priv)); });
-  wc.on("did-create-window", (c, d) => { c.setMenu(null); popupGoing(c, d.url, tab); });
+  wc.on("did-start-navigation", (d) => {
+    if (!d.isMainFrame || d.isSameDocument) return;
+    if (calledAgain(wc, d)) child.focus();
+    keepGoing(wc, awakeFor(d.url, priv));
+  });
+  wc.on("did-create-window", (c, d) => { c.setMenu(null); popupGoing(c, d.url, tab, by); });
   // a popup has no address bar: its title says whose page it is, the host first and as
   // punycode (a look-alike name shows as xn--…), whatever the page calls itself
   const name = (title = wc.getTitle()) => {
-    let host = "";
-    try { const u = new URL(wc.getURL() || url); host = u.host || u.protocol; } catch { /* not yet */ }
-    child.setTitle(host ? `${host} · ${title || ""}`.replace(/ · $/, "") : title);
+    const u = new URL(wc.mainFrame.url || "about:blank"); // the page there now: what is asked for and still on its way may be written into by who opened it
+    child.setTitle(`${u.host || u.protocol} · ${title || ""}`.replace(/^about: · $| · $/, ""));
   };
   child.on("page-title-updated", (e, title) => { e.preventDefault(); name(title); });
   wc.on("did-navigate", () => name());
@@ -3353,6 +3390,7 @@ function closedWindow(w) {
   asks = asks.filter((a) => !gone.includes(a));
   for (const a of gone) for (const f of a.done) safe(() => f(false));
   for (const t of w.tabs) { blocked.delete(t.view.webContents.id); try { t.view.webContents.close(); } catch { /* gone */ } }
+  for (const p of [...popups]) if (p.tab?.w === w) p.child.destroy();
   try { w.overlayPage?.close(); } catch { /* gone */ }
   if (cur === w) { cur = null; if (windows.length) use(windows[windows.length - 1]); }
   if (lastNormal === w) lastNormal = windows.find((x) => !x.private) || null;

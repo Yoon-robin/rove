@@ -63,8 +63,15 @@
   --rk-w-strong: 550;
   --rk-w-head: 650;
   /* motion */
-  --rk-ease: cubic-bezier(.23,1,.32,1);
-  --rk-t-fast: 150ms;
+  /* motion, in one place (ui/motion.js reads it too). Slow enough to be seen, as in robin's services (server/base.css):
+     the steeper, shorter ones were half way in 40ms and read as a jump (robin 12-28 "너무 다 빠른거같아") */
+  --rk-ease: cubic-bezier(.32,.72,0,1);
+  --rk-t-move: 420ms;   /* to another place: a tab, the pearl face, a row; what arrives on its own */
+  --rk-t-open: 300ms;   /* a box and what is in it */
+  --rk-t-leave: 180ms;  /* what goes */
+  --rk-t-fast: 200ms;   /* a small part: a mark, a press */
+  --rk-t-in: 120ms;     /* pointed at */
+  --rk-t-out: 260ms;    /* and no longer */
 }
 
 /* ---------- base (opt in: put class="rk" on <body> or a wrapper) ---------- */
@@ -125,8 +132,8 @@
 .rk-select--row { width: 142px; min-height: 26px; padding: 0 26px 0 8px; border-radius: 5px; font-size: 13px; }
 /* the switch: 34 x 19. Off: a dark well in a line with a grey-blue knob. On: the blue, a white knob.
    <button class="rk-switch" role="switch" aria-checked="true"></button> */
-.rk-switch { position: relative; flex: none; width: 34px; height: 19px; padding: 0; border: 0; border-radius: 10px; background: var(--rk-switch-off); box-shadow: inset 0 0 0 1px var(--rk-control-line); cursor: pointer; transition: background-color 165ms ease-out, box-shadow 165ms ease-out; }
-.rk-switch::before { content: ''; position: absolute; top: 2.5px; left: 2.5px; width: 14px; height: 14px; border-radius: 50%; background: var(--rk-switch-knob); transition: transform 165ms ease-out, background-color 165ms ease-out; }
+.rk-switch { position: relative; flex: none; width: 34px; height: 19px; padding: 0; border: 0; border-radius: 10px; background: var(--rk-switch-off); box-shadow: inset 0 0 0 1px var(--rk-control-line); cursor: pointer; transition: background-color var(--rk-t-fast) ease-out, box-shadow var(--rk-t-fast) ease-out; }
+.rk-switch::before { content: ''; position: absolute; top: 2.5px; left: 2.5px; width: 14px; height: 14px; border-radius: 50%; background: var(--rk-switch-knob); transition: transform var(--rk-t-fast) ease-out, background-color var(--rk-t-fast) ease-out; }
 .rk-switch::after { content: ''; position: absolute; inset: -8px -4px; }
 .rk-switch[aria-checked="true"] { background: var(--rk-accent); box-shadow: none; }
 .rk-switch[aria-checked="true"]::before { background: var(--rk-knob, #fff); transform: translateX(15px); }
@@ -184,19 +191,14 @@
    - light is height: a floating face has a 1px light along its top edge inside, a card's
      top line is a shade brighter than its sides (no new colour);
    - what is on glows a little in its own colour, and only that (below the tokens);
-   - a pressed part gives to 0.97 in 160ms and comes back; a row gives 1%;
-   - a hover band comes on in 90ms and goes in 160ms (measured from the game menu);
-   - a menu grows from the side it opened on, 0.97 to 1 with its opacity, 150ms; it leaves
-     in 100ms on opacity alone. A window over the page the same from its middle, 200ms;
+   - a pressed part gives to 0.97 and comes back; a row gives 1%;
+   - a hover band comes on quickly and goes slowly (--rk-t-in, --rk-t-out);
+   - a menu grows from the side it opened on, 0.97 to 1 with its opacity; it leaves
+     sooner, on opacity alone. A window over the page the same from its middle;
    - a switch's knob stretches while it is held, and lands where it was going.
    Under reduced motion only the fades are left.
    ===================================================================== */
 :root {
-  --rk-ease-out: cubic-bezier(0.23, 1, 0.32, 1);
-
-  --rk-t-press: 160ms;
-  --rk-t-in: 90ms;
-  --rk-t-out: 160ms;
   --rk-lift: rgb(255 255 255 / 5%);
 
   --rk-glow: rgb(165 149 247 / 45%);
@@ -207,24 +209,24 @@
    a slider's knob, a coloured tick, the chosen row's icon. Nothing else glows. */
 .rk-switch[aria-checked="true"], .rk-check:checked { box-shadow: 0 0 12px var(--rk-glow); }
 .rk-switch[aria-checked="true"]:disabled, .rk-check:checked:disabled { box-shadow: none; }
-.rk-check { transition: background-color 165ms ease-out, box-shadow 165ms ease-out; }
+.rk-check { transition: background-color var(--rk-t-fast) ease-out, box-shadow var(--rk-t-fast) ease-out; }
 
 /* light is height */
 
 .rk-hud, .rk-menu { box-shadow: 0 0 0 1px var(--rk-hud-line), inset 0 1px 0 var(--rk-lift), var(--rk-hud-shadow); }
 
 /* pressing: the part gives, then comes back */
-.rk-btn, .rk-tab { transition-property: background-color, box-shadow, color, transform; transition-duration: var(--rk-t-fast), var(--rk-t-fast), var(--rk-t-fast), 200ms; transition-timing-function: ease-out, ease-out, ease-out, var(--rk-ease-out); }
-.rk-btn:active, .rk-tab:active { transform: scale(0.97); transition-duration: var(--rk-t-fast), var(--rk-t-fast), var(--rk-t-fast), var(--rk-t-press); }
+.rk-btn, .rk-tab { transition-property: background-color, box-shadow, color, transform; transition-duration: var(--rk-t-fast); transition-timing-function: ease-out, ease-out, ease-out, var(--rk-ease); }
+.rk-btn:active, .rk-tab:active { transform: scale(0.97); }
 .rk-btn:disabled:active, .rk-btn[aria-disabled="true"]:active { transform: none; }
 .rk-menu__item:active { transform: scale(0.99); }
 
 /* pointing: on quickly, off slowly */
-.rk-menu__item { transition: background-color var(--rk-t-out) ease-out, color var(--rk-t-out) ease-out, transform var(--rk-t-press) var(--rk-ease-out); }
-.rk-menu__item:hover { transition-duration: var(--rk-t-in), var(--rk-t-in), var(--rk-t-press); }
+.rk-menu__item { transition: background-color var(--rk-t-out) ease-out, color var(--rk-t-out) ease-out, transform var(--rk-t-fast) var(--rk-ease); }
+.rk-menu__item:hover { transition-duration: var(--rk-t-in), var(--rk-t-in), var(--rk-t-fast); }
 /* opening: from the side it opened on. Set data-from="top|bottom" (and data-align="end")
    on the menu, or --rk-origin. Add .is-leaving for the way out, then hide it on animationend. */
-.rk-menu { transform-origin: var(--rk-origin, top left); animation: rk-pop 150ms var(--rk-ease-out) both; }
+.rk-menu { transform-origin: var(--rk-origin, top left); animation: rk-pop var(--rk-t-open) var(--rk-ease) both; }
 .rk-menu[data-from="bottom"] { --rk-origin: bottom left; }
 .rk-menu[data-align="end"] { --rk-origin: top right; }
 .rk-menu[data-from="bottom"][data-align="end"] { --rk-origin: bottom right; }
@@ -233,7 +235,7 @@
 @keyframes rk-fade-in { from { opacity: 0; } }
 
 /* the switch: the knob stretches 4px while held; on, it stretches toward the left */
-.rk-switch::before { transition: transform 165ms ease-out, width 165ms ease-out, background-color 165ms ease-out; }
+.rk-switch::before { transition: transform var(--rk-t-fast) ease-out, width var(--rk-t-fast) ease-out, background-color var(--rk-t-fast) ease-out; }
 .rk-switch:active:not(:disabled)::before { width: 18px; }
 .rk-switch[aria-checked="true"]:active:not(:disabled)::before { transform: translateX(11px); }
 .rk-switch:active:not(:disabled) { transform: none; }
@@ -243,7 +245,7 @@
 
   .rk-menu { animation-name: rk-fade-in; }
 
-  .rk-switch::before { transition: background-color 165ms ease-out; }
+  .rk-switch::before { transition: background-color var(--rk-t-fast) ease-out; }
   .rk-switch:active:not(:disabled)::before { width: 14px; }
   .rk-switch[aria-checked="true"]:active:not(:disabled)::before { transform: translateX(15px); }
 }

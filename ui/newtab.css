@@ -50,7 +50,7 @@ main { flex: 1; width: min(600px, 100% - 48px); margin: 0 auto; padding-top: 18v
 .links svg { width: 15px; height: 15px; }
 
 /* the tiles come a moment after the page (newtab.js asks for them) */
-#sites .site { animation: site-in 120ms ease-out; }
+#sites .site { animation: site-in var(--rk-t-in) ease-out; }
 @keyframes site-in { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {

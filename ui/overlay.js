@@ -14,23 +14,27 @@ let sure = false; // "clear all" asked once
 // Each change draws its box again as a whole. paint() puts it up and moves what changed in it from
 // where it was: a box comes in once (ui.css .enter), a switch's knob crosses, the pearl face goes
 // to the choice made, rows close up over one taken out. A key's own changes are there at once.
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const EASE = "cubic-bezier(.23, 1, .32, 1)";
-const ENTER = 220, LEAVE = 90; // ui.css .enter, .leaving
 let hand = true; // the last thing used was the pointer, not a key
 addEventListener("pointerdown", () => { hand = true; }, true);
 addEventListener("keydown", () => { hand = false; }, true);
+// pressed where what comes can not be seen yet (the second press of two on a row that opened it): nobody meant it
+const COME_AFTER = 90, UNSEEN = 150; // ms: what comes sets off, and can be told, this long after what goes
+let coming = null; // { where: what takes the old one's place, by: from how far, since }
+let blind = false;
+addEventListener("pointerdown", (e) => { blind = !!coming && performance.now() < coming.since + UNSEEN && !!e.target.closest?.(coming.where); }, true);
+addEventListener("click", (e) => { if (blind && e.detail) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
 // the window's top clears what both drew, when neither is in use (ui.js sweepWhenStill(); rs/ has no opener)
 for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"]) addEventListener(kind, () => opener?.stir(), { capture: true, passive: true });
 const MENUS = ["menu", "settings", "search", "keys"]; // one place, one after another
 let cameAt = 0, leaving = 0;
+let again = false; // paint(): the same box, drawn again. It stays scrolled where it was, so focus() there says preventScroll: again
 const rowKey = (el) => el.dataset.url || el.dataset.dl || el.dataset.id || "";
 const chosenIn = (tabs) => tabs.querySelector('[aria-selected="true"]')?.textContent.replace(/[\d\s]+$/, "");
 function look() {
   const box = root.querySelector(".pop, .peek"), list = root.querySelector(".list, .sidelist");
   if (!box) return null;
-  return { kind: root.dataset.kind, name: box.getAttribute("aria-label"), h: box.offsetHeight, asked: root.querySelector("input[type=search]")?.getAttribute("value") || "",
-    scroll: list?.scrollTop || 0, chosen: [...root.querySelectorAll(".rk-tabs")].map(chosenIn),
+  return { kind: root.dataset.kind, name: box.getAttribute("aria-label"), h: box.offsetHeight, box, at: box.getBoundingClientRect(), list, listAt: list?.getBoundingClientRect(), asked: root.querySelector("input[type=search]")?.getAttribute("value") || "",
+    scroll: list?.scrollTop || 0, boxScroll: box.scrollTop, chosen: [...root.querySelectorAll(".rk-tabs")].map(chosenIn),
     on: new Map([...root.querySelectorAll(".rk-switch")].map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-checked")])),
     rows: new Map([...root.querySelectorAll(".list .item:is([data-url], [data-dl], [data-id])")].map((el) => [rowKey(el), el.getBoundingClientRect().top])) };
 }
@@ -52,8 +56,26 @@ function aroundField(html) {
   }
   return true;
 }
+// what goes, as it stood, over what comes: with the old gone first, the box was bare for a moment. It is outside
+// root, so whoever draws finds only what is new there, and no part of it can be pressed or read out
+const forgetLeft = () => { for (const el of document.querySelectorAll(".parting")) el.remove(); };
+function leaveBehind(was, by, list, height) {
+  forgetLeft(); // one at a time
+  const { box } = was, at = list ? was.listAt : was.at, parts = list ? [list] : [...box.children];
+  const gone = document.createElement("div"), shell = box.cloneNode(false);
+  gone.className = "parting"; gone.inert = true;
+  Object.assign(gone.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px` });
+  shell.classList.remove("enter");
+  if (list) shell.style.padding = 0; // alone, in its own place
+  shell.append(...parts); gone.append(shell); document.body.append(gone);
+  shell.scrollTop = was.boxScroll;
+  if (was.list && shell.contains(was.list)) was.list.scrollTop = was.scroll;
+  if (height < at.height) gone.animate([{ height: `${at.height}px` }, { height: `${height}px` }], timing("open")); // with the box, not past its edge
+  const away = shell.animate([{ opacity: 1, translate: "0 0" }, { opacity: 0, translate: `${-by}px 0` }], timing("leave", { easing: "ease-out", fill: "forwards" }));
+  away.finished.finally(() => gone.remove());
+}
 function paint(html) {
-  clearTimeout(leaving);
+  clearTimeout(leaving); leaving = 0;
   root.classList.remove("leaving");
   const was = look(), kept = aroundField(html);
   if (!kept) root.innerHTML = html;
@@ -62,36 +84,52 @@ function paint(html) {
   const box = root.querySelector(".pop, .peek");
   if (!box || open.kind === "share") return; // the picker has its own (drawShare)
   const redraw = was?.kind === open.kind, next = !redraw && was && MENUS.includes(was.kind) && MENUS.includes(open.kind);
-  if (!redraw && !next) cameAt = performance.now();
+  again = redraw;
+  if (again) box.scrollTop = was.boxScroll;
+  if (!redraw && !next) { cameAt = performance.now(); coming = null; }
+  if (!hand || !(redraw || next)) forgetLeft(); // by key: there at once
   // drawn again while still coming in: it goes on from there
   const since = performance.now() - cameAt;
-  if (since < ENTER && !next && !kept) { box.classList.add("enter"); box.style.animationDelay = `${-since}ms`; }
+  if (since < timing("open").duration && !next && !kept) { box.classList.add("enter"); box.style.animationDelay = `${-since}ms`; }
   if (!was || !(redraw || next)) return;
   const list = root.querySelector(".list");
   const same = redraw && was.name === box.getAttribute("aria-label"), now = root.querySelector("input[type=search]")?.getAttribute("value") || "";
   if (list && same && was.asked === now) list.scrollTop = was.scroll;
   if (calm.matches) return;
-  const go = (el, frames, duration = 220, more) => el.animate(frames, { duration, easing: EASE, ...more });
-  if (!hand) return;
+  const go = (el, frames, t = "move", more) => el.animate(frames, timing(t, more));
+  if (!hand) { coming = null; return; }
   for (const b of root.querySelectorAll(".rk-switch")) {
     const before = was.on.get(b.getAttribute("aria-label"));
     if (before && before !== b.getAttribute("aria-checked")) b.classList.add("turned");
   }
+  const moment = performance.now(), high = box.offsetHeight;
   if (next) {
-    // no bar on the way, but in a box that scrolls: hidden, the wheel would do nothing till it is there
-    const over = box.scrollHeight > box.clientHeight ? {} : { overflow: "hidden" };
-    if (was.h !== box.offsetHeight) go(box, [{ height: `${was.h}px`, ...over }, { height: `${box.offsetHeight}px`, ...over }], 240);
-    const side = MENUS.indexOf(open.kind) > MENUS.indexOf(was.kind) ? 14 : -14;
-    for (const el of box.children) go(el, [{ opacity: 0, translate: `${side}px 0` }, { opacity: 1, translate: "0 0" }]);
+    coming = { where: ".pop", by: MENUS.indexOf(open.kind) > MENUS.indexOf(was.kind) ? 14 : -14, since: moment };
+    leaveBehind(was, coming.by, null, high);
   }
   [...root.querySelectorAll(".rk-tabs")].forEach((tabs, i) => {
     const on = tabs.querySelector('[aria-selected="true"]');
     if (!was.chosen[i] || !on || chosenIn(tabs) === was.chosen[i]) return;
     const from = [...tabs.children].find((b) => b.textContent.replace(/[\d\s]+$/, "") === was.chosen[i]);
     if (!from) return;
-    go(on, [{ translate: `${from.offsetLeft - on.offsetLeft}px 0`, width: `${from.offsetWidth}px` }, { translate: "0 0", width: `${on.offsetWidth}px` }], 240, { pseudoElement: "::before" });
-    if (list) go(list, [{ opacity: 0 }, { opacity: 1 }], 180);
+    go(on, [{ translate: `${from.offsetLeft - on.offsetLeft}px 0`, width: `${from.offsetWidth}px` }, { translate: "0 0", width: `${on.offsetWidth}px` }], "move", { pseudoElement: "::before" });
+    coming = null;
+    if (!list) return;
+    // (nothing of the vault is left standing: its list comes from half seen)
+    if (open.kind === "pass" || !was.list) { go(list, [{ opacity: 0.4 }, { opacity: 1 }], "open"); return; }
+    coming = { where: ".list", by: from.offsetLeft < on.offsetLeft ? 14 : -14, since: moment };
+    leaveBehind(was, coming.by, was.list);
   });
+  // what comes: from the side it is on, a little after the old set off the other way. Drawn again on the way (the
+  // window's state changed), it goes on from there
+  const delay = coming ? COME_AFTER - (moment - coming.since) : 0;
+  if (coming && delay > -timing("open").duration) {
+    const whole = coming.where === ".pop";
+    // no bar on the way, but in a box that scrolls: hidden, the wheel would do nothing till it is there
+    const over = box.scrollHeight > box.clientHeight ? {} : { overflow: "hidden" };
+    if (whole && was.h !== high) go(box, [{ height: `${was.h}px`, ...over }, { height: `${high}px`, ...over }], "open");
+    for (const el of whole ? box.children : [list]) if (el) go(el, [{ opacity: 0, translate: `${coming.by}px 0` }, { opacity: 1, translate: "0 0" }], "open", { delay, fill: "backwards" });
+  }
   if (list && same && was.asked === now) for (const el of list.querySelectorAll(".item")) {
     const top = was.rows.get(rowKey(el));
     if (!rowKey(el) || top === undefined) continue;
@@ -99,13 +137,33 @@ function paint(html) {
     if (by && Math.abs(by) < 120) go(el, [{ translate: `0 ${by}px` }, { translate: "0 0" }]);
   }
 }
-// put away: by hand it fades back the way it came (main.cjs hideOverlay waits for it), else at once
+// put away: by hand it fades back the way it came (main.cjs hideOverlay waits for the word), else at once
 function clear(moving) {
   clearTimeout(leaving);
-  if (!moving || calm.matches || !root.firstChild) { root.classList.remove("leaving"); root.innerHTML = ""; return; }
+  coming = null;
+  const bare = () => { leaving = 0; root.classList.remove("leaving"); root.innerHTML = ""; forgetLeft(); };
+  if (!moving || calm.matches || !root.firstChild) { bare(); if (moving) rove.send("rove:overlay-left"); return; }
   root.classList.add("leaving");
-  leaving = setTimeout(() => { root.classList.remove("leaving"); root.innerHTML = ""; }, LEAVE);
+  leaving = setTimeout(() => { bare(); rove.send("rove:overlay-left"); }, timing("leave").duration);
 }
+// what the mouse does meanwhile is meant for the page: this layer goes at once, and the page has it. The rest of such
+// a press too, when it still comes here (not of the one that put the box away)
+const passed = new Set(); // the buttons of it still held
+function through(e, input) {
+  if (open) return;
+  const modifiers = ["shift", "alt", "meta"].filter((k) => e[`${k}Key`]);
+  if (e.ctrlKey) modifiers.push("control");
+  ["left", "right", "middle"].forEach((k, i) => { if (e.buttons & (1 << i)) modifiers.push(`${k}ButtonDown`); });
+  rove.send("rove:overlay-left", { x: e.clientX, y: e.clientY, modifiers, ...input });
+}
+for (const [name, type] of [["mousedown", "mouseDown"], ["mousemove", "mouseMove"], ["mouseup", "mouseUp"]]) addEventListener(name, (e) => {
+  if (e.buttons === 1 << [0, 2, 1][e.button] && type === "mouseDown") passed.clear(); // the first of them
+  const button = type === "mouseMove" ? [...passed][0] : ["left", "middle", "right"][e.button]; // (a move says left, whatever is held)
+  if (type === "mouseDown" && !open && button) passed.add(button);
+  if (passed.has(button)) through(e, { type, button, clickCount: type === "mouseMove" ? 0 : 1 });
+  if (type === "mouseUp") passed.delete(button);
+}, true);
+addEventListener("wheel", (e) => through(e, { type: "mouseWheel", deltaX: -e.deltaX, deltaY: -e.deltaY, canScroll: true }), { capture: true, passive: true });
 
 rove.on("rove:state", (s) => {
   const was = state.pass?.state, fetched = state.pass?.synced;
@@ -640,8 +698,6 @@ function versionLine(version, u) {
 function drawMenu() {
   // a redraw (each state change, e.g. a download's progress) keeps the keyboard where it was
   const was = root.querySelector(".pop.menu")?.contains(document.activeElement) && document.activeElement.dataset.do;
-  // and where it was scrolled: in a short window a redraw threw it back to the top, so with a download going the lower rows were out of reach
-  const top = root.querySelector(".pop.menu")?.scrollTop || 0;
   // a ready update's relaunch row comes first, as in Chrome's and Brave's menu: at the bottom it was below the fold of a 1280×800 window
   paint(`<div class="scrim"></div><div class="pop menu rk-menu" role="menu">
     ${state.update?.ready ? `<button class="rk-menu__item" data-do="relaunch" role="menuitem">${icon("refresh")}다시 켜서 새 버전으로</button><hr>` : ""}
@@ -693,8 +749,7 @@ function drawMenu() {
     else if (d === "relaunch") rove.send("rove:relaunch");
     else if (d === "update-check") rove.send("rove:update-check");
   }));
-  (was && root.querySelector(`.pop.menu [data-do="${was}"]`) || root.querySelector(".rk-menu__item"))?.focus({ preventScroll: top > 0 });
-  root.querySelector(".pop.menu").scrollTop = top;
+  (was && root.querySelector(`.pop.menu [data-do="${was}"]`) || root.querySelector(".rk-menu__item"))?.focus({ preventScroll: again });
 }
 
 // ---- ≡ 설정: the switches that were rows of the menu, which with them ran past the bottom of a
@@ -721,7 +776,7 @@ function drawSettings() {
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   for (const [key, [channel, now]] of Object.entries(SET)) root.querySelector(`[data-${key}]`)?.addEventListener("click", () => (key === "block" ? rove.send(channel, !now(), false) : rove.send(channel, !now())));
   root.querySelector('[data-do="engine"]').addEventListener("click", () => rove.send("rove:overlay", { kind: "search" }));
-  (was && root.querySelector(`.pop.settings [data-${was}], .pop.settings [data-do="${was}"]`) || root.querySelector(".pop.settings button"))?.focus();
+  (was && root.querySelector(`.pop.settings [data-${was}], .pop.settings [data-do="${was}"]`) || root.querySelector(".pop.settings button"))?.focus({ preventScroll: again });
 }
 
 // ---- ≡ 설정 › 검색엔진: drawn in the same box, as it was the one part of ≡ left to a Windows menu.
@@ -744,7 +799,7 @@ function drawSearch() {
   root.querySelector('[data-do="back"]').addEventListener("click", () => rove.send("rove:overlay", { kind: "settings", from: "search" }));
   root.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => { const [key, k] = b.dataset.pick.split(":"); rove.send("rove:engine", key, k); }));
   root.querySelectorAll("[data-suggest]").forEach((b) => b.addEventListener("click", () => rove.send("rove:suggest-kind", b.dataset.suggest, b.getAttribute("aria-checked") !== "true")));
-  (was && root.querySelector(`.pop.search ${was}`) || root.querySelector(`.pop.search [data-pick="engine:${s.engine}"]`))?.focus();
+  (was && root.querySelector(`.pop.search ${was}`) || root.querySelector(`.pop.search [data-pick="engine:${s.engine}"]`))?.focus({ preventScroll: again });
 }
 
 // ---- the shortcuts (≡ 단축키): every one is main.cjs keyAction's (test/shortcut-list.mjs checks) ----

@@ -1414,8 +1414,8 @@ function showOverlay(what) {
   overlay.webContents.send("rove:overlay", what);
   if (!["suggest", "peek", "splitdrop"].includes(what.kind)) overlay.webContents.focus();
 }
-// moving (only from a press beside the box): its page fades it out first (ui/overlay.js clear), then the view goes
-const OVERLAY_LEAVES = 100; // no longer: until it goes, a press on the page is lost
+// moving (only from a press beside the box): its page fades it out first and says so (ui/overlay.js clear), then the view goes
+const OVERLAY_LEAVES = 1000; // if it never does
 function hideOverlay(moving) {
   if (!overlayOn) return;
   const view = overlay, fades = moving === true && !["suggest", "peek", "splitdrag", "splitdrop"].includes(overlayOn.kind);
@@ -1430,6 +1430,22 @@ function hideOverlay(moving) {
   clearTimeout(view.leaving);
   if (fades) view.leaving = setTimeout(() => { if (view.webContents && !view.webContents.isDestroyed()) view.setVisible(false); }, OVERLAY_LEAVES);
   else view.setVisible(false);
+}
+// input: a press or a turn of the wheel it got while it was going, for what is under it
+let pressedOn = null; // the page such a press began on: its drag and its end are that page's, wherever the pointer went
+function overlayLeft(input) {
+  if (overlayOn || !overlay) return;
+  clearTimeout(overlay.leaving);
+  overlay.setVisible(false);
+  if (!input) return;
+  const o = overlay.getBounds(), x = Math.round(o.x + input.x), y = Math.round(o.y + input.y);
+  const there = win.contentView.children.filter((v) => v !== overlay && v.webContents && v.getVisible());
+  const ends = input.type === "mouseMove" || input.type === "mouseUp";
+  const under = ends ? there.find((v) => v.webContents === pressedOn) : there.findLast((v) => { const b = v.getBounds(); return x >= b.x && x < b.x + b.width && y >= b.y && y < b.y + b.height; });
+  if (ends && !under && pressedOn !== win.webContents) return; // that page is gone
+  const at = under?.getBounds() || { x: 0, y: 0 }, wc = under?.webContents || win.webContents;
+  if (input.type === "mouseDown") { pressedOn = wc; wc.focus(); }
+  wc.sendInputEvent({ ...input, x: x - at.x, y: y - at.y });
 }
 
 // the start of a site already visited or kept, typed: the rest of its name (newest first), filled
@@ -1692,6 +1708,7 @@ function messages() {
   on("rove:forward", () => turn("goForward"));
   on("rove:reload", (hard) => reload(!!hard));
   on("rove:stop", stop);
+  on("rove:overlay-left", overlayLeft);
   on("rove:home", () => go(HOME_PAGE));
   on("rove:star", star);
   on("rove:zoom", (step) => zoom(Number(step) || 0));

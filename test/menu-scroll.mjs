@@ -14,4 +14,8 @@ export default [
   { js: `await EV("document.querySelector('.pop.menu').scrollTop = 0"); R.settings.sleep = !R.settings.sleep; R.setUpdater(() => null); await sleep(600);
     const got = await EV("({ top: document.querySelector('.pop.menu').scrollTop, focus: document.activeElement.dataset.do })");
     return CHECK("at the top it stays at the top, the first row keeps the keyboard", got.top === 0 && got.focus === "new", got);` },
+  // the boxes that open from it are as long in a short window
+  ...["settings", "search"].map((kind) => ({ js: `R.win.setSize(800, 400); R.showOverlay({ kind: "${kind}" }); await sleep(900); const fresh = await EV("document.querySelector('.pop').scrollTop");
+    const m = await EV("(() => { const m = document.querySelector('.pop'); m.scrollTop = m.scrollHeight; return m.scrollTop; })()"); R.settings.sleep = !R.settings.sleep; R.setUpdater(() => null); await sleep(600);
+    const after = await EV("document.querySelector('.pop').scrollTop"); return CHECK("${kind} too", m > 0 && after === m, { fresh, m, after });` })),
 ];

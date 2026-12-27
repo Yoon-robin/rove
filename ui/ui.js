@@ -9,12 +9,10 @@ let suggestShown = false;
 
 // ---- motion: what moved, came or changed goes there from where it was (Web Animations: nothing
 // is left on the elements afterwards). What a key asked for does not slide; reduced motion: none.
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const EASE = "cubic-bezier(.23, 1, .32, 1)";
 let handAt = -1e4, pressed = null; // the last press of the pointer up here, and where
 addEventListener("pointerdown", (e) => { handAt = performance.now(); pressed = e; }, true);
 const byHand = () => performance.now() - handAt < 600;
-const play = (el, frames, duration, id = "") => (el && !calm.matches ? el.animate(frames, { duration, easing: EASE, id }) : null);
+const play = (el, frames, t, id = "") => (el && !calm.matches ? el.animate(frames, timing(t, { id })) : null);
 // a button's mark, drawn only when it is another one; the new one turns in (turn), unless it is only
 // another tab's: what was still turning for the tab before stops
 let turning = null;
@@ -23,7 +21,7 @@ function mark(btn, name, turn) {
   if (btn.dataset.mark === name) return;
   btn.dataset.mark = name;
   btn.innerHTML = icon(name);
-  if (turn) turning = play(btn.firstElementChild, [{ opacity: 0, transform: "rotate(-60deg) scale(.7)" }, { opacity: 1, transform: "none" }], 180);
+  if (turn) turning = play(btn.firstElementChild, [{ opacity: 0, transform: "rotate(-60deg) scale(.7)" }, { opacity: 1, transform: "none" }], "open");
 }
 
 // ---- tabs ----------------------------------------------------------------------
@@ -75,7 +73,7 @@ function tabEl(t) {
       img.onerror = () => { ic.dataset.k = "globe"; ic.innerHTML = icon("globe"); };
       ic.append(img);
     } else ic.innerHTML = icon("globe");
-    if (loaded) play(ic.firstElementChild, [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "none" }], 200);
+    if (loaded) play(ic.firstElementChild, [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "none" }], "open");
   }
   el.querySelector(".t").textContent = t.title || readable(t.url || "");
   const g = (state.groups || []).find((x) => x.id === t.group);
@@ -162,7 +160,7 @@ function dragFrom(el, e) {
   const up = (ev) => {
     const me = tabsEl.querySelector(".dragging");
     me?.classList.remove("dragging");
-    if (me?.style.translate) { const from = me.style.translate; me.style.translate = ""; play(me, [{ translate: from }, { translate: "0 0" }], 200, "glide"); }
+    if (me?.style.translate) { const from = me.style.translate; me.style.translate = ""; play(me, [{ translate: from }, { translate: "0 0" }], "move", "glide"); }
     const d = dragging;
     dragging = null;
     if (d?.side) rove.send("rove:overlay", null);
@@ -197,8 +195,9 @@ function showChosen() {
   const sel = tabsEl.querySelector('.tab[aria-selected="true"]');
   if (!sel) return;
   if (state.vertical) { sel.scrollIntoView({ block: "nearest" }); return; }
-  const r = sel.getBoundingClientRect(), s = tabsEl.getBoundingClientRect();
-  tabsEl.scrollLeft += r.left < s.left ? r.left - s.left : r.right > s.right ? r.right - s.right : 0;
+  // where it stands, not where it is on its way: that pushed the whole strip along, and the × from under the pointer
+  const left = sel.offsetLeft - tabsEl.scrollLeft, past = left + sel.offsetWidth - tabsEl.clientWidth;
+  tabsEl.scrollLeft += left < 0 ? left : past > 0 ? past : 0;
 }
 // the strip before and after a change: a tab that moved glides, a new one comes in, the current
 // tab's face travels from the tab before it. Read first, write after: one layout each.
@@ -219,28 +218,28 @@ function glide(was) {
   const v = !!state.vertical;
   const now = strip().map((el) => {
     const from = was.get(keyOf(el)), isTab = el.classList.contains("tab");
-    return [el, from, el.getBoundingClientRect(), boxed(el.querySelector(".x")), from ? [] : isTab ? [...el.querySelectorAll(":scope > :not(.face)")].filter(boxed) : [el]];
+    return [el, from, el.getBoundingClientRect(), boxed(el.querySelector(".x")), isTab, from ? [] : isTab ? [...el.querySelectorAll(":scope > :not(.face)")].filter(boxed) : [el]];
   });
-  for (const [el, from, to, x, parts] of now) {
+  for (const [el, from, to, x, isTab, parts] of now) {
     const held = dragging?.on && Number(el.dataset.id) === dragging.id;
     const dx = from ? from.left - to.left : 0, dy = from ? from.top - to.top : 0;
     if (held) continue;
     if (!from) {
       const near = v ? "0 -8px" : "-10px 0";
-      for (const part of parts) play(part, [{ opacity: 0, translate: near }, { opacity: 1, translate: "0 0" }], 220, "glide");
-    } else if (dx || dy) play(el, [{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], 220, "glide");
+      for (const part of parts) play(part, [{ opacity: 0, translate: near }, { opacity: 1, translate: "0 0" }], "move", isTab ? "come" : "glide"); // (another tab opened meanwhile lets a tab's parts finish: stood. A group's name is moved itself)
+    } else if (dx || dy) play(el, [{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], "move", "glide");
     // the × coming under the pointer is there from the start: the next press in the same place closes the next tab
     const under = byHand() && pressed.clientX >= to.left && pressed.clientX < to.right && pressed.clientY >= to.top && pressed.clientY < to.bottom;
-    if (from && under && (dx || dy)) play(x, [{ translate: `${-dx}px ${-dy}px` }, { translate: "0 0" }], 220, "glide");
+    if (from && under && (dx || dy)) play(x, [{ translate: `${-dx}px ${-dy}px` }, { translate: "0 0" }], "move", "glide");
     const face = el.getAttribute("aria-selected") === "true" && el.querySelector(".face");
     if (!face) continue;
-    if (from && !under && from.width !== to.width) play(x, [{ translate: `${from.width - to.width}px 0` }, { translate: "0 0" }], 240, "glide"); // with its face's edge
+    if (from && !under && from.width !== to.width) play(x, [{ translate: `${from.width - to.width}px 0` }, { translate: "0 0" }], "move", "glide"); // with its face's edge
     // its own way on top of its tab's: the two add up to a straight line from the old place
     const same = was.active === el.dataset.id;
     if (was.face && (same || byHand())) {
       const fx = was.face.left - to.left - dx, fy = was.face.top - to.top - dy;
-      if (fx || fy || was.face.width !== to.width) play(face, [{ translate: `${fx}px ${fy}px`, width: `${was.face.width}px`, height: `${was.face.height}px` }, { translate: "0 0", width: `${to.width}px`, height: `${to.height}px` }], 240, "glide");
-    } else if (!from) play(face, [{ opacity: 0, scale: ".92" }, { opacity: 1, scale: "1" }], 200, "glide");
+      if (fx || fy || was.face.width !== to.width) play(face, [{ translate: `${fx}px ${fy}px`, width: `${was.face.width}px`, height: `${was.face.height}px` }, { translate: "0 0", width: `${to.width}px`, height: `${to.height}px` }], "move", "glide");
+    } else if (!from) play(face, [{ opacity: 0, scale: ".92" }, { opacity: 1, scale: "1" }], "open", "glide");
   }
 }
 // Closed with the mouse, the tabs keep their width till it leaves the strip (Chrome's way): the next
@@ -460,7 +459,7 @@ function drawTools() {
   paintShown();
   drawLead();
   const at = `${state.active} ${t?.url}`;
-  if (state.starred && starAt === at && !$("star").classList.contains("on")) play($("star").firstElementChild, [{ transform: "scale(.5)" }, { transform: "scale(1.2)", offset: .45 }, { transform: "none" }], 360);
+  if (state.starred && starAt === at && !$("star").classList.contains("on")) play($("star").firstElementChild, [{ transform: "scale(.5)" }, { transform: "scale(1.2)", offset: .45 }, { transform: "none" }], "move");
   starAt = at;
   $("star").classList.toggle("on", !!state.starred);
   $("star").setAttribute("aria-pressed", String(!!state.starred));

@@ -402,11 +402,11 @@ body.vertical .pop.tabfind { top: 48px; }
 .share .sound { display: flex; align-items: center; gap: 8px; margin-right: auto; color: var(--rk-text); font-size: 13px; cursor: pointer; }
 /* comes in once: the window dims, the picker rises 6px into place; the
    pictures fade in when they arrive, a face still waiting for one breathes */
-.scrim.dim.enter { animation: fade 160ms ease-out; }
-.pop.share.enter { animation: share-in 200ms var(--rk-ease); }
+.scrim.dim.enter { animation: fade var(--rk-t-open) ease-out; }
+.pop.share.enter { animation: share-in var(--rk-t-open) var(--rk-ease); }
 @keyframes share-in { from { opacity: 0; transform: translate(-50%, calc(-50% + 6px)); } }
 @keyframes fade { from { opacity: 0; } }
-.share .grid.arrive .pic img { animation: fade 220ms ease-out; }
+.share .grid.arrive .pic img { animation: fade var(--rk-t-open) ease-out; }
 .share .pic.wait { animation: wait 1.1s ease-in-out infinite alternate; }
 @keyframes wait { to { opacity: 0.45; } }
 
@@ -480,12 +480,12 @@ body.vertical .pop.tabfind { top: 48px; }
 .pass .code small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--rk-faint); font-size: 12px; line-height: 16px; }
 .pass .code .v { display: inline-flex; flex: none; gap: 0.4em; font: 500 18px/1 var(--rk-mono); letter-spacing: 0.03em; font-variant-numeric: tabular-nums; color: var(--rk-head); }
 .pass .code:disabled .v { color: var(--rk-faint); }
-.pass .code .v.fresh { animation: pass-code-new 240ms var(--rk-ease); }
+.pass .code .v.fresh { animation: pass-code-new var(--rk-t-open) var(--rk-ease); }
 @keyframes pass-code-new { from { opacity: 0.25; } }
 .pass .code .left { position: relative; display: grid; place-items: center; flex: none; width: 22px; height: 22px; }
 .pass .code .left svg { position: absolute; inset: 0; transform: rotate(-90deg); }
 .pass .code .left circle { fill: none; stroke: var(--rk-control-line); stroke-width: 2; }
-.pass .code .left .arc { stroke: var(--rk-accent); stroke-dasharray: 100; stroke-linecap: round; transition: stroke-dashoffset 1s linear, stroke 200ms; }
+.pass .code .left .arc { stroke: var(--rk-accent); stroke-dasharray: 100; stroke-linecap: round; transition: stroke-dashoffset 1s linear, stroke var(--rk-t-fast); }
 .pass .code .secs { position: relative; font-style: normal; font-size: 9px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--rk-soft); }
 .pass .code.soon .left .arc { stroke: var(--rk-note); }
 .pass .code.soon .secs { color: var(--rk-note); }
@@ -494,9 +494,9 @@ body.vertical .pop.tabfind { top: 48px; }
   .pass .code .v.fresh { animation: none; }
 }
 
-/* ---- the feel: a pressed button gives to 0.97, a tab's hover band is on in 90ms and off in 160ms */
-.btn { transition: background-color var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out, transform 200ms var(--rk-ease-out); }
-.btn:active:not(:disabled) { transform: scale(0.97); transition-duration: var(--rk-t-fast), var(--rk-t-fast), var(--rk-t-press); }
+/* ---- the feel: a pressed button gives to 0.97, a tab's hover band is on quickly and off slowly */
+.btn { transition: background-color var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out, transform var(--rk-t-fast) var(--rk-ease); }
+.btn:active:not(:disabled) { transform: scale(0.97); }
 .tab { transition: background-color var(--rk-t-out) ease-out; } /* the words change at once: a colour on its way is worked out for the whole strip at every frame, under the face as it travels */
 .tab:hover { transition-duration: var(--rk-t-in); }
 /* a box comes from the button it belongs to and goes back quicker; overlay.js paint() says when
@@ -506,14 +506,17 @@ body.vertical .pop.tabfind { top: 48px; }
 .pop.site { transform-origin: 20px 0; }
 .pop.tabfind, .pop.grpedit { transform-origin: 0 0; }
 .pop.rk-menu { animation: none; } /* the kit plays it at every drawing; a menu drawn again stays where it is */
-.pop.enter { animation: pop-in 220ms var(--rk-ease-out) backwards; }
+.pop.enter { animation: pop-in var(--rk-t-open) var(--rk-ease) backwards; }
 .pop.drawer.enter { animation-name: drawer-in; }
-.pop.suggest.enter { animation: fade 120ms ease-out; }
-.side.peek.enter { animation: unfold 200ms var(--rk-ease-out) backwards; }
+.pop.suggest.enter { animation: fade var(--rk-t-in) ease-out; }
+.side.peek.enter { animation: unfold var(--rk-t-open) var(--rk-ease) backwards; }
 .leaving { pointer-events: none; }
-.leaving .pop { animation: pop-out 90ms ease-out forwards; }
+/* what was in a box that shows something else goes as a picture of itself over what comes (overlay.js leaveBehind) */
+.parting { position: fixed; z-index: 5; overflow: hidden; pointer-events: none; }
+.parting > .pop { position: absolute; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; background: none; box-shadow: none; backdrop-filter: none; animation: none; }
+.leaving .pop { animation: pop-out var(--rk-t-leave) ease-out forwards; }
 .leaving .pop.drawer { animation-name: drawer-out; }
-.leaving .pop.share, .leaving .scrim.dim { animation: gone 90ms ease-out forwards; }
+.leaving .pop.share, .leaving .scrim.dim { animation: gone var(--rk-t-leave) ease-out forwards; }
 .keyed .pop.enter { animation: none; }
 @keyframes pop-in { from { opacity: 0; transform: translateY(-6px) scale(.95); } }
 @keyframes pop-out { to { opacity: 0; transform: scale(.98); } }
@@ -522,8 +525,8 @@ body.vertical .pop.tabfind { top: 48px; }
 @keyframes gone { to { opacity: 0; } }
 @keyframes unfold { from { clip-path: inset(0 188px 0 0); } }
 /* a switch drawn again in its other state: the knob crosses, the colour follows */
-.rk-switch.turned { animation: sw-off 200ms ease-out; }
-.rk-switch.turned::before { animation: knob-off 200ms var(--rk-ease-out); }
+.rk-switch.turned { animation: sw-off var(--rk-t-open) ease-out; }
+.rk-switch.turned::before { animation: knob-off var(--rk-t-open) var(--rk-ease); }
 .rk-switch.turned[aria-checked="true"] { animation-name: sw-on; }
 .rk-switch.turned[aria-checked="true"]::before { animation-name: knob-on; }
 @keyframes sw-on { from { background: var(--rk-switch-off); } }
@@ -531,16 +534,16 @@ body.vertical .pop.tabfind { top: 48px; }
 @keyframes knob-on { from { transform: none; background: var(--rk-switch-knob); } }
 @keyframes knob-off { from { transform: translateX(15px); background: var(--rk-knob); } }
 /* a question from a site, a file coming down, a new version: they arrive on their own, so they show it */
-.ask { animation: ask-in 220ms var(--rk-ease-out); }
+.ask { animation: ask-in var(--rk-t-move) var(--rk-ease); }
 @keyframes ask-in { from { opacity: 0; transform: translateY(-10px); } }
-#downloads, .newver { animation: arrive 260ms var(--rk-ease-out); }
+#downloads, .newver { animation: arrive var(--rk-t-move) var(--rk-ease); }
 @keyframes arrive { from { opacity: 0; transform: scale(.7); } }
-#downloads .tick::after { transition: width 300ms linear; }
-.splitdrop .half { animation: half-in 180ms var(--rk-ease-out); }
+#downloads .tick::after { transition: width var(--rk-t-open) linear; }
+.splitdrop .half { animation: half-in var(--rk-t-open) var(--rk-ease); }
 @keyframes half-in { from { opacity: 0; transform: scale(.97); } }
 @media (prefers-reduced-motion: reduce) {
   .btn:active:not(:disabled) { transform: none; }
-  .pop.enter, .pop.drawer.enter, .side.peek.enter { animation: fade 150ms ease-out; }
+  .pop.enter, .pop.drawer.enter, .side.peek.enter { animation: fade var(--rk-t-fast) ease-out; }
   .rk-switch.turned, .rk-switch.turned::before, .ask, #downloads, .newver, .splitdrop .half { animation: none; }
   #downloads .tick::after { transition: none; }
 }

@@ -19,8 +19,9 @@ export default [
     return CHECK("the first of twelve: × pressed ten times in one place closes ten, the width kept", closed === 10 && Math.abs(held - w) <= 1, { closed, w, held });` },
   { js: `const held = (await WIDTHS())[0]; await AWAY(); const w = (await WIDTHS())[0];
     return CHECK("the pointer gone from the strip: the tabs take the room", w > held + 40 && w <= 220, { held, w });` },
-  { js: `await OPEN(9); R.select(R.tabs[3]); await sleep(400); const closed = await RUN(await SPOT(".tab[aria-selected=true] .x", 0), 5); await AWAY();
-    return CHECK("from the middle, five times", closed === 5, { closed });` },
+  // down to the last tab but one, the strip gets smaller while they still glide: it does not scroll along with them
+  { js: `const closed = []; for (let i = 0; i < 4; i++) { await OPEN(9); R.select(R.tabs[3]); await sleep(400); closed.push(await RUN(await SPOT(".tab[aria-selected=true] .x", 0), 5)); await AWAY(); }
+    return CHECK("from the middle, five times, four times over", closed.every((n) => n === 5), { closed });` },
   { js: `await OPEN(12); R.select(R.tabs.at(-1)); await sleep(400); const closed = await RUN(await SPOT(".tab .x", -1), 6), w = await WIDTHS(); await AWAY();
     return CHECK("from the last one: the rest widen up to the pointer, six times", closed === 6, { closed, w });` },
   // the last tab alone in a group: its label goes with it, and the room it took too

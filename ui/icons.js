@@ -1,7 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
-  <!-- The kit's line icons: a 24 box, 1.8 stroke, round ends (drawn for robin's services; not from an icon set).
-       <svg class="rk-ico"><use href="#rk-i-mail"/></svg> with this file's contents pasted once into the page,
-       or <use href="icons.svg#rk-i-mail"/> when the page is served over http. -->
+// The kit's line icons: a 24 box, 1.8 stroke, round ends (drawn for robin's services; not from an icon set).
+// Each of our pages puts them into itself once: <svg class="rk-ico"><use href="#rk-i-mail"/></svg>. An href
+// into a file of its own makes Chromium open that file as one more document for every icon it is asked for.
+// (a hidden box around them: the pages' own rules allow no style attribute)
+document.body.insertAdjacentHTML("beforeend", `<div hidden><svg>
   <symbol id="rk-i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5h4v5"/></symbol>
   <symbol id="rk-i-mail" viewBox="0 0 24 24"><path d="M4 6h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1zM3.5 7l8.5 6 8.5-6"/></symbol>
   <symbol id="rk-i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9z"/></symbol>
@@ -50,4 +51,4 @@
   <symbol id="rk-i-sidebar" viewBox="0 0 24 24"><path d="M4 4.5h16a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-13a1 1 0 0 1 1-1zM9.5 4.5v15"/></symbol>
   <symbol id="rk-i-window" viewBox="0 0 24 24"><path d="M8 8V5a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-3M5 10h10a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z"/></symbol>
   <symbol id="rk-i-private" viewBox="0 0 24 24"><path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 8.5 4.5 9.5 6a17 17 0 0 1-2.6 3.1M6.6 7.6C4.6 8.9 3.2 10.8 2.5 12c1 1.5 4.5 6 9.5 6a9.3 9.3 0 0 0 4.4-1.1M9.9 10a3 3 0 0 0 4.1 4.1"/></symbol>
-</svg>
+</svg></div>`);

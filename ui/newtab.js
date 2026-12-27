@@ -15,7 +15,7 @@ function tile(s) {
   a.title = s.url;
   const t = document.createElement("div");
   t.className = "tile";
-  const globe = () => { t.innerHTML = '<svg class="rk-ico" aria-hidden="true"><use href="icons.svg#rk-i-globe"/></svg>'; };
+  const globe = () => { t.innerHTML = '<svg class="rk-ico" aria-hidden="true"><use href="#rk-i-globe"/></svg>'; };
   if (s.icon) {
     const img = document.createElement("img");
     img.alt = "";
@@ -32,7 +32,7 @@ function tile(s) {
   x.dataset.hide = s.host;
   x.title = "빼기";
   x.setAttribute("aria-label", `${s.host} 빼기`);
-  x.innerHTML = '<svg class="rk-ico" aria-hidden="true"><use href="icons.svg#rk-i-close"/></svg>';
+  x.innerHTML = '<svg class="rk-ico" aria-hidden="true"><use href="#rk-i-close"/></svg>';
   x.addEventListener("click", () => { location.href = "hide?host=" + encodeURIComponent(s.host); });
   const site = document.createElement("div");
   site.className = "site";
@@ -54,7 +54,7 @@ function undo(host) {
 function link([name, url, ic]) {
   const a = document.createElement("a");
   a.href = url;
-  a.innerHTML = `<svg class="rk-ico" aria-hidden="true"><use href="icons.svg#rk-i-${/^[a-z]+$/.test(ic) ? ic : "globe"}"/></svg>`;
+  a.innerHTML = `<svg class="rk-ico" aria-hidden="true"><use href="#rk-i-${/^[a-z]+$/.test(ic) ? ic : "globe"}"/></svg>`;
   a.append(name);
   return a;
 }

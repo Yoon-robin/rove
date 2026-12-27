@@ -7,13 +7,14 @@ globalThis.UP = (js) => R.win.webContents.executeJavaScript(js, true);
 globalThis.OV = (js) => R.overlay.webContents.executeJavaScript(js, true);
 globalThis.PRESS = (wc, x, y) => { for (const type of ["mouseMove", "mouseDown", "mouseUp"]) wc.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button: "left", clickCount: 1 }); };
 globalThis.MID = (id) => UP("(() => { const r = document.querySelector('.tab[data-id=\\"" + id + "\\"]').getBoundingClientRect(); return { x: r.left + r.width / 3, y: r.top + r.height / 2, left: r.left, width: r.width }; })()");
-// every "glide" from now on, with where it starts from
-globalThis.WATCH = () => UP("window.seen = []; if (!window.plain) { window.plain = Element.prototype.animate; Element.prototype.animate = function (f, o) { seen.push({ what: this.className, id: this.closest('.tab')?.dataset.id || this.id, from: f[0].translate || '', w: f[0].width || '' }); return plain.call(this, f, o); }; } 0");
+// every "glide" from now on, with where it starts from (the reload mark's turn made long, to be seen on its way)
+globalThis.WATCH = () => UP("window.seen = []; if (!window.plain) { window.plain = Element.prototype.animate; Element.prototype.animate = function (f, o) { seen.push({ what: this.className, drawn: this.checkVisibility(), reload: !!this.closest('#reload'), id: this.closest('.tab')?.dataset.id || this.id, from: f[0].translate || '', w: f[0].width || '' }); const a = plain.call(this, f, o); if (this.closest('#reload')) a.updatePlaybackRate(.02); return a; }; } 0");
 globalThis.SEEN = () => UP("seen");
 globalThis.REST = () => UP("({ moving: document.getAnimations().filter((a) => a.id === 'glide').length, off: [...document.querySelectorAll('.tab')].filter((t) => t.style.translate).length, faces: [...document.querySelectorAll('.face')].filter((f) => f.offsetParent).length })");`;
 export default [
   { js: H + `const http = process.getBuiltinModule("node:http");
-    globalThis.SRV = http.createServer((q, r) => { r.setHeader("content-type", "text/html; charset=utf-8"); r.end("<title>" + q.url + "</title>"); });
+    globalThis.SRV = http.createServer((q, r) => { r.setHeader("content-type", "text/html; charset=utf-8"); const say = () => r.end("<title>" + q.url + "</title>"); if (q.url === "/slow") globalThis.GO = say; else say(); });
+    globalThis.MARK = async (name) => { for (let i = 0; i < 60; i++) { if (await UP("document.getElementById('reload').dataset.mark") === name) return true; await sleep(50); } return false; };
     await new Promise((r) => SRV.listen(0, "127.0.0.1", r)); globalThis.BASE = "http://127.0.0.1:" + SRV.address().port;
     R.win.setContentSize(1280, 800); for (const p of ["/a", "/b", "/c"]) { R.newTab(BASE + p); await sleep(400); } await sleep(500);` },
   { js: `const [first, , , last] = R.tabs, a = await MID(first.id), z = await MID(last.id); await WATCH();
@@ -24,6 +25,14 @@ export default [
   { js: `await WATCH(); const was = await MID(R.tabs[2].id); R.closeTab(R.tabs[1]); await sleep(120); const s = await SEEN(), row = s.filter((x) => /^tab/.test(x.what)); await sleep(400); const now = await MID(R.tabs[1].id);
     return CHECK("a tab closed: the ones after it glide over from where they were", row.length === 2 && Math.abs(parseFloat(row[0].from) - (was.left - now.left)) < 2, { row, by: was.left - now.left });` },
   { js: `await WATCH(); R.newTab(BASE + "/d"); await sleep(100); const s = await SEEN(), id = String(R.active.id); await sleep(400); return CHECK("a new tab comes in, the + moves over", s.some((x) => x.id === id && x.what === "t") && s.some((x) => x.id === "new"), s.map((x) => x.id + " " + x.what));` },
+  // a moving part with no box is not the compositor's: the page's styles were worked out again at every frame for it
+  { js: `const n = R.tabs.length; for (let i = 0; i < 12; i++) { R.newTab(BASE + "/n" + i); await sleep(60); } await sleep(400); await WATCH(); R.newTab(BASE + "/thin"); await sleep(100); const s = await SEEN(), id = String(R.active.id), thin = await UP("document.querySelectorAll('.tab.narrow').length");
+    while (R.tabs.length > n) R.closeTab(R.tabs.at(-1)); await sleep(500);
+    return CHECK("a new tab among thin ones: only what is drawn moves", thin > 12 && s.some((x) => x.id === id) && s.every((x) => x.drawn), { thin, unseen: s.filter((x) => !x.drawn).map((x) => x.what) });` },
+  { js: `const before = R.active; await WATCH(); R.newTab(BASE + "/slow"); const on = await MARK("close"); for (let i = 0; i < 60 && !globalThis.GO; i++) await sleep(50); const other = (await SEEN()).filter((x) => x.reload).length;
+    GO(); const off = await MARK("refresh"), own = (await SEEN()).filter((x) => x.reload).length, slow = R.active;
+    const turning = () => UP("document.getElementById('reload').getAnimations({ subtree: true }).filter((a) => !a.transitionProperty).length"), going = await turning(); R.select(before); await sleep(200); const left = await turning(); R.closeTab(slow); await sleep(400);
+    return CHECK("the reload mark turns when its own tab is done, not for another tab", on && other === 0 && off && own === 1 && going === 1 && left === 0, { on, other, off, own, going, left });` },
   // closing several with the pointer in one place: each next × is there for the next press
   { js: `R.select(R.tabs[0]); await sleep(500); const n = R.tabs.length;
     const p = await UP("(() => { const r = document.querySelector('.tab[data-id=\\"" + R.tabs[0].id + "\\"] .x').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()");

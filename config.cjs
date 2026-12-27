@@ -1,7 +1,7 @@
 // What makes this Rove robin's. A Rove of your own changes these (and makes
 // its own release key: the updates below are only taken when signed by one of its keys).
 module.exports = {
-  // the new tab's links, under its sites: [name, address, icon (icons.svg rk-i-…)]
+  // the new tab's links, under its sites: [name, address, icon (icons.js rk-i-…)]
   links: [
     ["Robin", "https://yoonrobin.xyz/", "home"],
     ["Mail", "https://mail.yoonrobin.xyz/", "mail"],

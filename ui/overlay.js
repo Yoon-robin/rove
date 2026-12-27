@@ -1,7 +1,7 @@
 // The see-through layer over the window: the menu, the address suggestions
 // and the drawers. Main shows it only while one of them is open.
 const root = document.getElementById("root");
-const icon = (name) => `<svg class="rk-ico"><use href="icons.svg#rk-i-${name}"/></svg>`;
+const icon = (name) => `<svg class="rk-ico"><use href="#rk-i-${name}"/></svg>`;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const host = (u) => { try { return new URL(u).host; } catch { return u; } };
 let state = { downloads: [] };

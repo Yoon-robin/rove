@@ -2087,7 +2087,7 @@ async function chooseWhere(d) {
 // ---- start ---------------------------------------------------------------------------
 // the pages' own sessions (tab: true) get the new tab and what it uses, nothing else of ours.
 // newtab.json: no visits from a private window's (priv)
-const FOR_TABS = /^\/(newtab\.(html|js|css)|robin-ui\.css|icons\.svg|rove\.svg|fonts\/.+)$/;
+const FOR_TABS = /^\/(newtab\.(html|js|css)|robin-ui\.css|icons\.js|rove\.svg|fonts\/.+)$/;
 function serveUi(p = protocol, { tab = false, priv = false } = {}) {
   p.handle("rove", (req) => {
     const u = new URL(req.url);

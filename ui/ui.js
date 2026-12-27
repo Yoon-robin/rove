@@ -1,7 +1,7 @@
 // The top of the window: tabs, the toolbar and the find row. All it knows
 // comes from the main process ("rove:state"); all it does is ask it.
 const $ = (id) => document.getElementById(id);
-const icon = (name) => `<svg class="rk-ico"><use href="icons.svg#rk-i-${name}"/></svg>`;
+const icon = (name) => `<svg class="rk-ico"><use href="#rk-i-${name}"/></svg>`;
 let state = { tabs: [], active: null, downloads: [] };
 let editing = false; // the address bar is being typed in: state does not overwrite it
 let sel = 0; // the chosen suggestion
@@ -14,14 +14,16 @@ const EASE = "cubic-bezier(.23, 1, .32, 1)";
 let handAt = -1e4, pressed = null; // the last press of the pointer up here, and where
 addEventListener("pointerdown", (e) => { handAt = performance.now(); pressed = e; }, true);
 const byHand = () => performance.now() - handAt < 600;
-const play = (el, frames, duration, id = "") => { if (el && !calm.matches) el.animate(frames, { duration, easing: EASE, id }); };
-// a button's mark, drawn only when it is another one; the new one turns in
-function mark(btn, name) {
+const play = (el, frames, duration, id = "") => (el && !calm.matches ? el.animate(frames, { duration, easing: EASE, id }) : null);
+// a button's mark, drawn only when it is another one; the new one turns in (turn), unless it is only
+// another tab's: what was still turning for the tab before stops
+let turning = null;
+function mark(btn, name, turn) {
+  if (!turn) turning?.cancel();
   if (btn.dataset.mark === name) return;
-  const first = !btn.dataset.mark;
   btn.dataset.mark = name;
   btn.innerHTML = icon(name);
-  if (!first) play(btn.firstElementChild, [{ opacity: 0, transform: "rotate(-60deg) scale(.7)" }, { opacity: 1, transform: "none" }], 180);
+  if (turn) turning = play(btn.firstElementChild, [{ opacity: 0, transform: "rotate(-60deg) scale(.7)" }, { opacity: 1, transform: "none" }], 180);
 }
 
 // ---- tabs ----------------------------------------------------------------------
@@ -212,23 +214,29 @@ function stood() {
   for (const el of strip()) for (const a of el.getAnimations({ subtree: true })) if (a.id === "glide") a.cancel();
   return was;
 }
+// Only what is drawn is moved: a moving part with no box (a × or a name a thin tab leaves out) can not be
+// left to the compositor, and has the whole page's styles worked out again at every frame.
+const boxed = (el) => (el?.checkVisibility() ? el : null);
 function glide(was) {
   const v = !!state.vertical;
-  const now = strip().map((el) => [el, was.get(keyOf(el)), el.getBoundingClientRect()]);
-  for (const [el, from, to] of now) {
+  const now = strip().map((el) => {
+    const from = was.get(keyOf(el)), isTab = el.classList.contains("tab");
+    return [el, from, el.getBoundingClientRect(), boxed(el.querySelector(".x")), from ? [] : isTab ? [...el.querySelectorAll(":scope > :not(.face)")].filter(boxed) : [el]];
+  });
+  for (const [el, from, to, x, parts] of now) {
     const held = dragging?.on && Number(el.dataset.id) === dragging.id;
     const dx = from ? from.left - to.left : 0, dy = from ? from.top - to.top : 0;
     if (held) continue;
     if (!from) {
       const near = v ? "0 -8px" : "-10px 0";
-      for (const part of el.classList.contains("tab") ? el.querySelectorAll(":scope > :not(.face)") : [el]) play(part, [{ opacity: 0, translate: near }, { opacity: 1, translate: "0 0" }], 220, "glide");
+      for (const part of parts) play(part, [{ opacity: 0, translate: near }, { opacity: 1, translate: "0 0" }], 220, "glide");
     } else if (dx || dy) play(el, [{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], 220, "glide");
     // the × coming under the pointer is there from the start: the next press in the same place closes the next tab
     const under = byHand() && pressed.clientX >= to.left && pressed.clientX < to.right && pressed.clientY >= to.top && pressed.clientY < to.bottom;
-    if (from && under && (dx || dy)) play(el.querySelector(".x"), [{ translate: `${-dx}px ${-dy}px` }, { translate: "0 0" }], 220, "glide");
+    if (from && under && (dx || dy)) play(x, [{ translate: `${-dx}px ${-dy}px` }, { translate: "0 0" }], 220, "glide");
     const face = el.getAttribute("aria-selected") === "true" && el.querySelector(".face");
     if (!face) continue;
-    if (from && !under && from.width !== to.width) play(el.querySelector(".x"), [{ translate: `${from.width - to.width}px 0` }, { translate: "0 0" }], 240, "glide"); // with its face's edge
+    if (from && !under && from.width !== to.width) play(x, [{ translate: `${from.width - to.width}px 0` }, { translate: "0 0" }], 240, "glide"); // with its face's edge
     // its own way on top of its tab's: the two add up to a straight line from the old place
     const same = was.active === el.dataset.id;
     if (was.face && (same || byHand())) {
@@ -314,6 +322,7 @@ function drawTabs() {
   setWidths();
   if (dragging?.on) follow();
   if (was) {
+    markNarrow(); // before it is measured: which parts a tab shows goes by it
     // scrolled first: the way there is measured after it (and not again on the way: below)
     if (state.active !== shownActive) { showChosen(); shownActive = state.active; }
     glide(was);
@@ -435,6 +444,7 @@ function drawLead() {
   $("lead").classList.toggle("plain", !typed && /^http:/.test(u) && !/^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(u));
   $("lead").disabled = typed || !/^(https?|file):/.test(u);
 }
+let toolsOf = null; // the tab the buttons were last drawn for
 function drawTools() {
   const t = state.tabs.find((x) => x.id === state.active);
   // extensions: the normal windows only; their buttons show what they say for the tab in front
@@ -443,7 +453,8 @@ function drawTools() {
   $("back").disabled = !state.canBack;
   $("forward").disabled = !state.canForward;
   const loading = !!t?.loading;
-  mark($("reload"), loading ? "close" : "refresh");
+  mark($("reload"), loading ? "close" : "refresh", toolsOf === state.active);
+  toolsOf = state.active;
   $("reload").setAttribute("aria-label", loading ? "멈추기" : "새로 고침");
   $("reload").title = loading ? "멈추기" : "새로 고침";
   if (document.activeElement !== url) editing = false;
@@ -550,7 +561,7 @@ const ASKS = {
 function fillAsk(a) {
   const q = ASKS[a.kind](a);
   $("ask").classList.toggle("warn", !!q.warn);
-  $("askIcon").innerHTML = `<use href="icons.svg#rk-i-${q.icon}"/>`;
+  $("askIcon").innerHTML = `<use href="#rk-i-${q.icon}"/>`;
   $("askWho").textContent = q.who ?? a.host;
   $("askWhat").textContent = q.what.filter(Boolean).join(" · ");
   $("askNo").textContent = q.no;

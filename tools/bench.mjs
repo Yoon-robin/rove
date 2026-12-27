@@ -46,11 +46,12 @@ async function connect(address) {
   return { call, run, close: () => ws.close() };
 }
 const json = async (port, path) => (await fetch(`http://127.0.0.1:${port}${path}`)).json();
-// what the whole tree of processes keeps to itself, as Windows counts it (private bytes)
+// what the whole tree of processes keeps to itself, as Windows counts it (private bytes). A process names
+// its parent by a number Windows gives out again: one older than its "parent" is somebody else's
 async function memory(pid) {
-  const { stdout } = await exec("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.PrivatePageCount)\" }"], { maxBuffer: 1e7 });
-  const all = stdout.trim().split(/\r?\n/).map((l) => l.split(" ").map(Number)), ours = new Set([pid]);
-  for (let n = 0; n !== ours.size;) { n = ours.size; for (const [p, parent] of all) if (ours.has(parent)) ours.add(p); }
+  const { stdout } = await exec("powershell", ["-NoProfile", "-Command", "Get-CimInstance Win32_Process | ForEach-Object { \"$($_.ProcessId) $($_.ParentProcessId) $($_.PrivatePageCount) $($_.CreationDate.Ticks)\" }"], { maxBuffer: 1e7 });
+  const all = stdout.trim().split(/\r?\n/).map((l) => l.split(" ").map(Number)), born = new Map(all.map(([p, , , at]) => [p, at])), ours = new Set([pid]);
+  for (let n = 0; n !== ours.size;) { n = ours.size; for (const [p, parent, , at] of all) if (ours.has(parent) && at >= born.get(parent)) ours.add(p); }
   return { MB: Math.round(all.filter(([p]) => ours.has(p)).reduce((s, [, , b]) => s + b, 0) / 2 ** 20), processes: ours.size };
 }
 const painted = "performance.timeOrigin + performance.getEntriesByName('first-contentful-paint')[0].startTime";
@@ -110,6 +111,7 @@ async function takeStart(a, home, got) {
 }
 async function takeMemory(a, home, got) {
   const b = await start(a, home, url(0));
+  if (b.run) await b.run("R.win.setSize(1280, 800)"); // Brave's and the shell's: a page's pictures are as big as its window
   await b.painted(); await sleep(4000);
   const one = await memory(b.pid);
   for (let i = 1; i < 11; i++) { await b.open(i); await sleep(150); }

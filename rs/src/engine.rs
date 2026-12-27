@@ -18,7 +18,7 @@ pub type Env = ICoreWebView2Environment;
 
 const UI: &str = "rove://ui/";
 // what a tab may load from ui/: the new tab page and what it uses; the top bar gets all of it
-const PAGE_FILES: [&str; 5] = ["newtab.html", "newtab.css", "newtab.js", "robin-ui.css", "icons.svg"];
+const PAGE_FILES: [&str; 6] = ["newtab.html", "newtab.css", "newtab.js", "robin-ui.css", "icons.js", "rove.svg"];
 
 pub fn environment(data: &Path, args: &str) -> windows::core::Result<Env> {
     let (tx, rx) = mpsc::channel();

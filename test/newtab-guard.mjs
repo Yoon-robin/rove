@@ -31,6 +31,6 @@ export default [
   { js: `R.go("rove://ui/newtab.html"); await sleep(1200); await PAGE("document.getElementById('q').value = 'data:text/plain,hi', document.getElementById('find').requestSubmit(), 1"); await sleep(1500);
     const url = R.active.view.webContents.getURL(); return CHECK("the new tab's own field: a typed data: page opens, as the address bar", url.startsWith("data:text/plain"), url);` },
   { js: `const ses = R.active.view.webContents.session; const st = async (u) => { try { return (await ses.fetch(u)).status; } catch (e) { return String(e.message).slice(0, 40); } };
-    const got = { icons: await st("rove://ui/icons.svg"), walk: await st("rove://ui/fonts/..%2fui.js"), walk2: await st("rove://ui/fonts/..%5cui.js"), ui: await st("rove://ui/ui.js") };
+    const got = { icons: await st("rove://ui/icons.js"), walk: await st("rove://ui/fonts/..%2fui.js"), walk2: await st("rove://ui/fonts/..%5cui.js"), ui: await st("rove://ui/ui.js") };
     return CHECK("a tab's rove:// gives the new tab's files only (fonts/..%2fui.js is not a font)", got.icons === 200 && got.walk !== 200 && got.walk2 !== 200 && got.ui !== 200, got);` },
 ];

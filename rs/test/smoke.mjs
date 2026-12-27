@@ -81,7 +81,7 @@ try {
   check("a web page sent to go?q=: stopped, nothing opened", s?.url === "https://example.org/" && s.tabs.length === 2, s);
   check("a page gets no rove", (await run("example.org", `typeof window.rove`)) === "undefined", "undefined");
   // the engine lets a page's images ask for rove://; Rove answers them with nothing
-  const img = await run("example.org", `new Promise((r) => { const i = new Image(); i.onload = () => r("loaded"); i.onerror = () => r("blocked"); i.src = "rove://ui/icons.svg"; })`);
+  const img = await run("example.org", `new Promise((r) => { const i = new Image(); i.onload = () => r("loaded"); i.onerror = () => r("blocked"); i.src = "rove://ui/rove.svg"; })`);
   check("a web page's image of rove://ui is refused", img === "blocked", img);
   // a tab gets the new tab page's files from rove://ui/, not the top bar's (asked from a tab's own new tab page, same origin)
   await run(TOP, `document.getElementById("new").click(); 1`);

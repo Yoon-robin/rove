@@ -16,7 +16,7 @@ export default [
     for (const n of ${JSON.stringify(Object.keys(want))}) { R.active.view.webContents.downloadURL(BASE + "/f?n=" + n); await sleep(500); }
     await sleep(1000); for (const a of R.asks.filter((a) => a.kind === "download")) R.answer(a.id, true); await sleep(1000);
     R.showOverlay({ kind: "drawer", panel: "downloads" }); await sleep(700);
-    const got = await R.overlay.webContents.executeJavaScript("Object.fromEntries([...document.querySelectorAll('.drawer .item[data-dl]')].map((e) => [e.querySelector('b').textContent, e.querySelector(':scope > svg use')?.getAttribute('href').replace('icons.svg#rk-i-', '')]))");
+    const got = await R.overlay.webContents.executeJavaScript("Object.fromEntries([...document.querySelectorAll('.drawer .item[data-dl]')].map((e) => [e.querySelector('b').textContent, e.querySelector(':scope > svg use')?.getAttribute('href').replace('#rk-i-', '')]))");
     return CHECK("each file's mark by its kind", ${JSON.stringify(Object.entries(want))}.every(([n, k]) => got[n] === k), got);` },
   { js: `SRV.closeAllConnections?.(); SRV.close(); return 1;` },
 ];

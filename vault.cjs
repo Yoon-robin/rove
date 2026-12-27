@@ -10,8 +10,9 @@
 // key as the server gives it (encrypted with the master key) and, through
 // Windows (safeStorage), the refresh token. Nothing open is ever written.
 const crypto = require("node:crypto");
-const { readFileSync, writeFileSync, renameSync } = require("node:fs");
+const { readFileSync } = require("node:fs");
 const { getDomain, getHostname } = require("tldts");
+const { putNow } = require("./files.cjs");
 
 // ---- crypto (Bitwarden's formats) --------------------------------------------------------
 const hmac = (key, data) => crypto.createHmac("sha256", key).update(data).digest();
@@ -148,8 +149,7 @@ function vault({ fetch, file, protect, server: fixed, log = () => {} }) {
   let saved = (() => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } })();
   let live = null; // { key, orgs: { id: key }, items: [...], access, accessUntil, syncedAt }
   const keep = () => {
-    if (!saved) { try { writeFileSync(file + ".tmp", "null"); renameSync(file + ".tmp", file); } catch { /* next time */ } return; }
-    try { writeFileSync(file + ".tmp", JSON.stringify(saved, null, 1)); renameSync(file + ".tmp", file); } catch { /* next time */ }
+    try { putNow(file, JSON.stringify(saved, null, 1)); } catch (e) { log(`pass.json 저장 못 함: ${e.code}`); }
   };
   const base = () => (saved?.server || fixed).replace(/\/+$/, "");
   const device = () => {

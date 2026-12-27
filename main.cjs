@@ -123,19 +123,12 @@ nativeTheme.themeSource = "dark";
 
 // ---- small files ---------------------------------------------------------------
 const file = (name) => join(home, name);
-function load(name, fallback) {
-  try { return JSON.parse(readFileSync(file(name), "utf8")); } catch { return fallback; }
-}
-// a write waits 0.8 s so a burst of changes is one write; what still waits is written when Rove ends
-// (flushSaves in keepAll) — the timer never fires once the app has quit
-const unsaved = new Map(); // name → { timer, write }
-function save(name, value, now) {
-  clearTimeout(unsaved.get(name)?.timer);
-  unsaved.delete(name);
-  const write = () => { unsaved.delete(name); try { writeFileSync(file(name) + ".tmp", JSON.stringify(value)); renameSync(file(name) + ".tmp", file(name)); } catch { /* next time */ } };
-  if (now) write(); else unsaved.set(name, { timer: setTimeout(write, 800), write });
-}
-function flushSaves() { for (const { timer, write } of [...unsaved.values()]) { clearTimeout(timer); write(); } }
+// (what they are for and how they are kept: files.cjs)
+const withAddress = (v) => v.every((x) => typeof x?.url === "string"), addresses = (w) => Array.isArray(w?.urls) && w.urls.every((u) => typeof u === "string");
+const { load, save, flush: flushSaves, keepCopies, renewCopies } = require("./files.cjs").files({ home, log, copied: {
+  "history.json": withAddress, "bookmarks.json": withAddress, "settings.json": () => true,
+  "tabs.json": (v) => (Array.isArray(v.windows) ? v.windows.every(addresses) : addresses(v)), // one window's: before 0.9
+} });
 let history = load("history.json", []); // [{ url, title, at }], newest last
 let bookmarks = load("bookmarks.json", []); // [{ url, title, at }]
 // host → its page icon (data:, normal windows only) for the history and bookmark lists; a host in neither goes
@@ -340,6 +333,9 @@ function tell() {
     for (const w of windows.slice()) {
       if (w.gone) continue;
       use(w);
+      if (w.found && w.found.tab !== active) dropFound();
+      // an unreached page waiting to be looked at, now shown however it came to the front
+      for (const t of splitShown() ? [split.a, split.b] : [active]) t?.again?.look();
       const s = snapshot();
       win.webContents.send("rove:state", s);
       overlay?.webContents.send("rove:state", s);
@@ -615,11 +611,94 @@ a{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radiu
 a:hover{filter:brightness(1.05)}a:focus-visible{outline:2px solid #8b78f8;outline-offset:2px}</style><div class="b"><h1>${head}</h1><p>${esc(body)}</p><small>${esc(what)} (${code})</small><a href="${esc(url)}">다시 시도</a></div>`;
 }
 
+// ---- a page that could not be reached comes by itself -----------------------------------
+// As Chrome does: the tab in front asks again after these, one behind when it is looked at. A HEAD first,
+// so the error page neither blinks nor loses its place while there is still no answer; no internet is only
+// waited out, not counted. Not for what asking again does not mend (a certificate, a refused address).
+const UNREACHED = [-7, -21, -100, -101, -102, -104, -105, -106, -109, -118, -130, -137, -324];
+const ASK_AGAIN = [1, 3, 6, 12, 30, 60, 120, 300, 300, 300, 300, 300].map((s) => s * 1000);
+const posted = new Map(); // webContents id → the address of a form sent (POST) that failed: never asked for again by itself
+const watched = new WeakSet();
+function watchPosts(ses) {
+  if (watched.has(ses)) return;
+  watched.add(ses);
+  ses.webRequest.onErrorOccurred({ urls: ["http://*/*", "https://*/*"], types: ["mainFrame"] }, (d) => { if (d.method === "GET") posted.delete(d.webContentsId); else posted.set(d.webContentsId, d.url); });
+}
+function awaitPage(tab, url) {
+  clearTimeout(tab.again?.timer);
+  // a server that answers the HEAD and drops the page: the count goes on, not from the start
+  const a = tab.again = { tries: tab.again?.loading ? tab.again.tries : 0, timer: null, cut: !net.isOnline(), loading: false, held: false };
+  const over = () => tab.again !== a || tab.failed !== url || !tab.w || tab.w.gone || tab.view.webContents.isDestroyed();
+  const wait = (ms) => { a.timer = setTimeout(ask, ms); a.timer.unref?.(); };
+  const next = () => { if (a.tries < ASK_AGAIN.length) wait(ASK_AGAIN[a.tries++]); };
+  const ask = async () => {
+    if (over() || posted.get(tab.view.webContents.id) === url) return;
+    if (!inFront(tab)) { a.held = true; return; } // tell() looks when it is shown
+    if (!net.isOnline()) { a.cut = true; return wait(2000); }
+    if (a.cut) { a.cut = false; a.tries = 0; }
+    const there = await tab.view.webContents.session.fetch(url, { method: "HEAD", cache: "no-store", credentials: "omit", signal: AbortSignal.timeout(10e3) }).then(() => true, () => false);
+    if (over()) return;
+    if (!there) return next();
+    if (!inFront(tab)) { a.held = true; return; }
+    // nobody asked just now: the keyboard stays where it is (Electron gives it to a page that opens)
+    const wc = tab.view.webContents, at = [tab.w.win.webContents, tab.w.overlay?.webContents].find((x) => x && x === webContents.getFocusedWebContents());
+    const settled = () => { wc.off("did-navigate", settled); wc.off("did-fail-load", settled); if (at && tab.again === a && !at.isDestroyed() && wc.isFocused()) at.focus(); };
+    wc.prependListener("did-navigate", settled); // before the tab's own, which ends `again`
+    wc.prependListener("did-fail-load", settled);
+    a.loading = true;
+    wc.loadURL(url).catch(() => {});
+  };
+  a.look = () => { if (!a.held) return; a.held = false; a.tries = 0; ask(); };
+  next();
+}
+// shown now: its window's tab, or the other one beside it
+const inFront = (tab) => within(tab.w, () => tab === active || (splitShown() && (split.a === tab || split.b === tab)));
+
+// ---- leaving a page that answers nothing ------------------------------------------------
+// A page stuck in its own script holds the next one of its site (the same process) and its own reload.
+// Asked for something else and silent for STUCK_MS, the ask bar offers to end its process, as Chrome's
+// "페이지가 응답하지 않음" does — never by itself: one only long at work may hold what was typed.
+// When it answers, or is stopped, the question goes.
+const STUCK_MS = 3000;
+function leave(tab, move) {
+  const wc = tab.view.webContents, from = wc.getURL();
+  tab.stuck?.();
+  if (!tab.crashed && !wc.isDevToolsOpened()) { // stopped at a breakpoint is not stuck
+    let a = null;
+    const drop = tab.stuck = () => {
+      clearTimeout(timer);
+      wc.off("did-navigate", drop);
+      if (tab.stuck === drop) tab.stuck = null;
+      if (a && asks.includes(a)) { asks = asks.filter((x) => x !== a); everywhere(layout); tell(); }
+    };
+    const timer = setTimeout(() => {
+      if (wc.isDestroyed() || tab.view.webContents !== wc || tab.crashed) return drop();
+      const pid = wc.getOSProcessId(), shared = webContents.getAllWebContents().filter((x) => x !== wc && x.getOSProcessId() === pid).length;
+      a = { id: nextId++, kind: "stuck", tab, host: hostOf(from), what: [], shared, done: [(yes) => {
+        drop();
+        if (!yes || wc.isDestroyed()) return;
+        log(`멈춘 쪽 끝냄: ${siteInLog(tab.w?.private, from)}`);
+        tab.leaving = true; // its end is ours: no "멈췄어요" page
+        wc.once("render-process-gone", () => setImmediate(() => { tab.leaving = false; if (!wc.isDestroyed()) move(wc); }));
+        wc.forcefullyCrashRenderer();
+      }] };
+      asks.push(a);
+      everywhere(layout);
+      tell();
+    }, STUCK_MS);
+    wc.on("did-navigate", drop);
+    Promise.resolve().then(() => wc.mainFrame.executeJavaScript("1")).then(drop, drop);
+  }
+  move(wc);
+}
+function stop() { if (!active) return; active.stuck?.(); active.view.webContents.stop(); }
+
 // the extensions take every tab they are given as the chosen one and ask Rove to choose it (a tab
 // opened behind, a tab put to sleep came to the front): while Rove gives one, its own choice stays
 let addingTab = false;
 function wire(tab) {
   const wc = tab.view.webContents;
+  watchPosts(wc.session);
   addingTab = true;
   try { exts?.add(wc, tab.w.win); if (active && active !== tab && active.w === tab.w) exts?.select(active.view.webContents); } finally { addingTab = false; }
   const mine = () => tabs.includes(tab);
@@ -708,7 +787,9 @@ function wire(tab) {
     if (!d.url.startsWith("data:")) { tab.failed = null; tab.crashed = false; }
   });
   on("did-navigate", (e, url) => {
+    if (own() && tab.w.found?.tab === tab) dropFound();
     if (!own() || url.startsWith("data:")) return;
+    tab.again = null; // it came
     const moved = hostOf(url) !== hostOf(tab.url);
     tab.url = url;
     // a page brought back whole (Back) does not say its icon again: the one it said before
@@ -738,10 +819,11 @@ function wire(tab) {
     tab.favicon = null;
     try { tab.title = new URL(url).host || url; } catch { tab.title = url; }
     wc.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(errorPage(url, code, what))).catch(() => {});
+    if (UNREACHED.includes(code) && /^https?:/i.test(url)) awaitPage(tab, url);
     tell();
   });
   on("render-process-gone", (e, d) => {
-    if (!own() || d.reason === "clean-exit") return;
+    if (!own() || d.reason === "clean-exit" || tab.leaving) return;
     tab.crashed = true;
     tab.loading = false;
     layout();
@@ -749,7 +831,7 @@ function wire(tab) {
   });
   on("enter-html-full-screen", () => { fullTab = tab; win.setFullScreen(true); layout(); tell(); });
   on("leave-html-full-screen", () => { fullTab = null; win.setFullScreen(false); layout(); tell(); });
-  on("found-in-page", (e, r) => { if (tab === active) win.webContents.send("rove:found", { at: r.activeMatchOrdinal, of: r.matches }); });
+  on("found-in-page", (e, r) => { if (tab === active && cur.found?.id === r.requestId) win.webContents.send("rove:found", { at: r.activeMatchOrdinal, of: r.matches }); });
   on("before-input-event", (e, input) => { if (input.type === "keyDown" && input.key === "Enter") passTyped(tab); pageKey(tab, e, input); });
   on("before-mouse-event", (e, m) => { if (m.type === "mouseDown") passTyped(tab); });
   on("dom-ready", () => wc.executeJavaScriptInIsolatedWorld(KEY_WORLD, [{ code: KEY_LISTENER }]).catch(() => {}));
@@ -1083,9 +1165,9 @@ function pageMenu(tab, p) {
       { label: `"${text.length > 24 ? text.slice(0, 24) + "…" : text}" 찾아보기`, click: () => newTab(engine(!!tab.w?.private)[1] + encodeURIComponent(text), { after: tab }) }, { type: "separator" });
   }
   if (!p.linkURL && !p.isEditable && !p.selectionText && p.mediaType !== "image" && p.mediaType !== "video") {
-    items.push({ label: "뒤로", enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
-      { label: "앞으로", enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
-      { label: "새로 고침", click: () => wc.reload() }, { label: "인쇄…", click: () => wc.print() });
+    items.push({ label: "뒤로", enabled: wc.navigationHistory.canGoBack(), click: () => turn("goBack", tab) },
+      { label: "앞으로", enabled: wc.navigationHistory.canGoForward(), click: () => turn("goForward", tab) },
+      { label: "새로 고침", click: () => leave(tab, () => wc.reload()) }, { label: "인쇄…", click: () => wc.print() });
     if (tab.readable || tab.reader) items.push({ label: tab.reader ? "읽기 모드 끝내기" : "읽기 모드", click: () => read(tab) });
     items.push({ type: "separator" });
   }
@@ -1154,11 +1236,11 @@ function go(text, tab = active) {
   if (!url || !tab) return;
   // a mail or phone address opens no page: the tab keeps its own address and name
   if (/^(mailto|tel):/i.test(url)) return void tab.view.webContents.loadURL(url).catch(() => {});
-  tab.failed = null;
+  tab.failed = tab.again = null;
   tab.url = url;
   tab.crashed = false;
   if (url !== HOME_PAGE) tab.title = askedTitle(url);
-  tab.view.webContents.loadURL(url).catch(() => {});
+  leave(tab, (wc) => wc.loadURL(url).catch(() => {}));
   tab.view.webContents.focus();
   layout();
   tell();
@@ -1166,8 +1248,9 @@ function go(text, tab = active) {
 function reload(hard) {
   if (!active) return;
   if (active.failed || active.crashed) { const u = active.failed || active.url; active.crashed = false; go(u); return; }
-  if (hard) active.view.webContents.reloadIgnoringCache(); else active.view.webContents.reload();
+  leave(active, (wc) => (hard ? wc.reloadIgnoringCache() : wc.reload()));
 }
+function turn(way, tab = active) { if (tab?.view.webContents.navigationHistory[way === "goBack" ? "canGoBack" : "canGoForward"]()) leave(tab, (wc) => wc.navigationHistory[way]()); }
 // tab: Ctrl+wheel's is the page under the pointer — side by side, maybe not the one in front
 function zoom(step, tab = active) {
   if (!tab) return;
@@ -1240,8 +1323,8 @@ function star() {
   const url = active.failed || active.url;
   if (!webby(url)) return;
   const i = bookmarks.findIndex((b) => b.url === url);
-  if (i >= 0) { bookmarks.splice(i, 1); keepIcons(); } else bookmarks.push({ url, title: active.title || url, at: Date.now() });
-  save("bookmarks.json", bookmarks);
+  if (i >= 0) { bookmarks.splice(i, 1); save("bookmarks.json", bookmarks, true); renewCopies("bookmarks.json"); keepIcons(); }
+  else { bookmarks.push({ url, title: active.title || url, at: Date.now() }); save("bookmarks.json", bookmarks); }
   tell();
 }
 // Ctrl+Shift+D: every tab of the window kept (Chrome puts them in a folder; there are no folders here),
@@ -1258,7 +1341,19 @@ function starAll() {
 // F3 and Ctrl+G, as in Chrome: the next (or last) match of the find box, opened if it was not
 function findAgain(forward) {
   if (!findOpen || !cur?.findWords) return setFind(true);
-  active?.view.webContents.findInPage(cur.findWords, { forward, findNext: true });
+  find(cur.findWords, forward, true);
+}
+// cur.found: where the words were last looked for, and that search's own number (an older one's answer may come late)
+// what was counted was another tab's, or the page this tab had before: no count till it is looked for here
+// (Electron's findNext: true begins a new search, false goes on with the one that was)
+function find(words, forward, next) {
+  if (active) cur.found = { tab: active, id: active.view.webContents.findInPage(words, { forward, findNext: !(next && cur.found?.tab === active) }) };
+}
+function dropFound() {
+  const t = cur.found?.tab;
+  cur.found = null;
+  if (tabs.includes(t)) t.view.webContents.stopFindInPage("clearSelection");
+  win.webContents.send("rove:found", null);
 }
 function setFind(open) {
   findOpen = open;
@@ -1420,8 +1515,8 @@ function keyAction(input, fromBar = false) {
   // Ctrl+K, Ctrl+E: the address bar ready for a search (a leading ? there is one), as in Chrome, Brave
   if (c && !input.shift && (k === "k" || k === "e")) return run(() => focusAddress("?"));
   if ((c && k === "r") || k === "F5") return run(() => reload(input.shift || (c && k === "F5")));
-  if (input.alt && k === "ArrowLeft") return run(() => active?.view.webContents.navigationHistory.goBack());
-  if (input.alt && k === "ArrowRight") return run(() => active?.view.webContents.navigationHistory.goForward());
+  if (input.alt && k === "ArrowLeft") return run(() => turn("goBack"));
+  if (input.alt && k === "ArrowRight") return run(() => turn("goForward"));
   if (c && input.shift && k === "d") return run(starAll);
   if (c && k === "d") return run(star);
   // keyed: opened from the keyboard, it is there at once
@@ -1452,7 +1547,7 @@ function keyAction(input, fromBar = false) {
   // the suggestions under the address bar: its own Esc closes them (and takes back what it filled in)
   if (k === "Escape" && overlayOn && !(fromBar && overlayOn.kind === "suggest")) return run(hideOverlay);
   if (k === "Escape" && findOpen) return run(() => setFind(false));
-  if (k === "Escape" && !fromBar && active?.view.webContents.isLoading()) return run(() => active.view.webContents.stop());
+  if (k === "Escape" && !fromBar && active?.view.webContents.isLoading()) return run(stop);
   return null;
 }
 
@@ -1562,10 +1657,10 @@ function messages() {
   on("rove:new-tab", (url) => { hideOverlay(); newTab(url ? toUrl(String(url)) : HOME_PAGE); if (!url) focusAddress(); });
   on("rove:select", (id) => select(tabs.find((t) => t.id === id)));
   on("rove:close", (id) => { const t = tabs.find((x) => x.id === id); if (t) closeTab(t); });
-  on("rove:back", () => active?.view.webContents.navigationHistory.goBack());
-  on("rove:forward", () => active?.view.webContents.navigationHistory.goForward());
+  on("rove:back", () => turn("goBack"));
+  on("rove:forward", () => turn("goForward"));
   on("rove:reload", (hard) => reload(!!hard));
-  on("rove:stop", () => active?.view.webContents.stop());
+  on("rove:stop", stop);
   on("rove:home", () => go(HOME_PAGE));
   on("rove:star", star);
   on("rove:zoom", (step) => zoom(Number(step) || 0));
@@ -1573,7 +1668,7 @@ function messages() {
     if (!active) return;
     cur.findWords = String(text || "");
     if (!text) { active.view.webContents.stopFindInPage("clearSelection"); win.webContents.send("rove:found", { at: 0, of: 0 }); return; }
-    active.view.webContents.findInPage(String(text), { forward: forward !== false, findNext: !!next });
+    find(String(text), forward !== false, !!next);
   });
   on("rove:find-open", (open) => setFind(!!open));
   on("rove:mute", (id) => mute(tabs.find((t) => t.id === id)));
@@ -1654,9 +1749,9 @@ function messages() {
     everywhere(tell);
   });
   on("rove:start", (last) => { settings.start = last ? "last" : "home"; save("settings.json", settings); tell(); });
-  on("rove:forget", (url) => { history = history.filter((h) => h.url !== url); save("history.json", history); keepIcons(); });
-  on("rove:forget-all", () => { history = []; save("history.json", history, true); keepIcons(true); });
-  on("rove:unstar", (url) => { bookmarks = bookmarks.filter((b) => b.url !== url); save("bookmarks.json", bookmarks); keepIcons(); tell(); });
+  on("rove:forget", (url) => { history = history.filter((h) => h.url !== url); save("history.json", history, true); saveTabs(true); renewCopies("history.json", "tabs.json", "icons.json"); keepIcons(); });
+  on("rove:forget-all", () => { history = []; save("history.json", history, true); saveTabs(true); renewCopies("history.json", "tabs.json", "icons.json"); keepIcons(true); });
+  on("rove:unstar", (url) => { bookmarks = bookmarks.filter((b) => b.url !== url); save("bookmarks.json", bookmarks, true); renewCopies("bookmarks.json"); keepIcons(); tell(); });
   // a file gone since: no open, the list shows it as deleted
   const withFile = (id, then) => { const d = downloads.find((x) => x.id === id); if (d?.state !== "completed") return;
     there(d.path).then((ok) => { if (ok) then(d.path); else { filesGone.add(d.id); tell(); } }); };
@@ -2314,7 +2409,7 @@ const keepGrants = () => { if (!cur?.private) save("permissions.json", grants); 
 const asking = () => asks.find((a) => (a.kind === "download" && mineKind(a.d)) || a.tab === active) || asks.find((a) => a.kind === "welcome") || null;
 // another program's link: kept for an https site only, as Chrome; popups for a page with a site (not data:)
 const keepable = (a) => a.what?.[0] === "popups" ? !!a.origin : a.what?.[0] !== "external" || /^https:\/\//.test(a.origin || "");
-const plainAsk = (a) => ({ id: a.id, kind: a.kind, host: a.host, what: a.what, name: a.name || "", error: a.error || "", scheme: a.scheme || "", allSites: !!a.allSites, wontBlock: !!a.wontBlock, keepable: keepable(a), count: a.count || 0, from: a.from || "", madeDefault: !!a.madeDefault });
+const plainAsk = (a) => ({ id: a.id, kind: a.kind, host: a.host, what: a.what, name: a.name || "", error: a.error || "", scheme: a.scheme || "", allSites: !!a.allSites, wontBlock: !!a.wontBlock, keepable: keepable(a), count: a.count || 0, shared: a.shared || 0, from: a.from || "", madeDefault: !!a.madeDefault });
 function dropAsks(tab) {
   if (share?.tab === tab) dropShare();
   const gone = asks.filter((a) => a.tab === tab);
@@ -2331,6 +2426,7 @@ function answer(id, yes, keep = true) {
   if (a.kind === "download") keepDownload(a.d, !!yes);
   else if (a.kind === "extension") for (const f of a.done) f(!!yes);
   else if (a.kind === "pass") { if (yes) passKeep(a); }
+  else if (a.kind === "stuck") for (const f of a.done) f(!!yes);
   else if (a.kind === "welcome") {
     // 기본 브라우저로 / 가져오기 (the bookmarks drawer at the browsers list; the other button stays) / ×
     // either one leaves the other offered, as Brave's welcome goes on to its next step (Windows'
@@ -2935,6 +3031,7 @@ app.whenReady().then(async () => {
     if (!last && (!TEST || process.env.ROVE_WELCOME)) welcome();
   }
   bootDone();
+  setTimeout(keepCopies, 3000).unref?.(); // once the start's own work is over
 
   setInterval(sleepIdle, Math.min(60e3, SLEEP_AFTER / 2)).unref?.();
   setInterval(passIdle, 60e3).unref?.();
@@ -3127,9 +3224,8 @@ function createWindow({ priv = false, restore = null, urls = [], tab = null, at 
   bw.on("resize", here(() => { hideOverlay(); layout(); }));
   // the mouse's back and forward buttons (Windows' app commands), as Alt+Left and Alt+Right
   bw.on("app-command", here((e, cmd) => {
-    const h = active?.view.webContents.navigationHistory;
-    if (cmd === "browser-backward") h?.goBack();
-    else if (cmd === "browser-forward") h?.goForward();
+    if (cmd === "browser-backward") turn("goBack");
+    else if (cmd === "browser-forward") turn("goForward");
   }));
   bw.on("enter-full-screen", here(() => { layout(); tell(); }));
   bw.on("leave-full-screen", here(() => { fullTab = null; layout(); tell(); }));
@@ -3157,6 +3253,8 @@ function createWindow({ priv = false, restore = null, urls = [], tab = null, at 
     if (!windows.some((x) => x !== w && !x.private && !x.gone)) keepAll();
   }));
   bw.on("closed", () => closedWindow(w));
+  // Windows shuts down or signs out: no before-quit comes
+  bw.on("session-end", () => { if (!quitting) { keepAll(); quitting = true; } });
   return w;
 }
 // what is kept when Rove ends

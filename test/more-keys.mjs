@@ -24,7 +24,8 @@ export default [
     const wc = R.active.view.webContents, was = wc.findInPage.bind(wc), got = [];
     wc.findInPage = (t, o) => { got.push([t, o.forward, o.findNext]); return was(t, o); };
     KEY("F3"); KEY("F3", "s"); KEY("g", "c"); KEY("G", "cs"); await sleep(200); wc.findInPage = was;
-    return CHECK("F3·Shift+F3·Ctrl+G·Ctrl+Shift+G: next, last, next, last of the find box", JSON.stringify(got) === JSON.stringify([["Example", true, true], ["Example", false, true], ["Example", true, true], ["Example", false, true]]), got);` },
+    // findNext false goes on with the search (true begins it anew: Enter stayed on the first match; what is seen: day.mjs)
+    return CHECK("F3·Shift+F3·Ctrl+G·Ctrl+Shift+G: next, last, next, last of the find box", JSON.stringify(got) === JSON.stringify([["Example", true, false], ["Example", false, false], ["Example", true, false], ["Example", false, false]]), got);` },
   { js: `R.setFind(false); await sleep(300); const before = await FIND_ROW(); KEY("F3"); await sleep(400); const open = await FIND_ROW(); R.setFind(false); await sleep(200);
     return CHECK("F3 with the find row closed: it opens", !before && open, { before, open });` },
   { js: `const n = R.tabs.length, at = AT(); KEY("u", "c"); await sleep(1200); const t = R.tabs[at + 1];

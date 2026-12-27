@@ -39,6 +39,7 @@ npm run build          # out/Rove-win32-x64/Rove.exe (약 360MB)
 | --- | --- |
 | `main.cjs` | 창, 탭(WebContentsView), 단축키, 방문 기록·즐겨찾기·내려받기, 권한과 묻기 띠, 위험한 파일, 오류 페이지 |
 | `config.cjs` | 시작 페이지, 검색, RobinPass 서버, 업데이트 주소와 릴리스 공개 키 — 내 Rove를 만들 때 바꾸는 곳 |
+| `files.cjs` | Rove가 쓰는 작은 파일(기록·즐겨찾기·설정·탭): 디스크에 다 쓴 뒤에 이름을 바꾸고, 못 읽으면 `.broken`으로 치워 두고 지난번 사본 `.bak`으로 되살림. 기록을 지우면 사본도 지움 |
 | `update.cjs` | 설치 버전 업데이트: `latest.json`의 서명(Ed25519)과 zip의 sha256을 맞춰 본 뒤 옆 폴더에 풀고 `current`를 옮김 |
 | `blocker.cjs` | 광고·추적 막기: `lists.bin`을 읽어 `persist:rove`의 요청을 맞춰 봄 |
 | `vault.cjs` | RobinPass 금고: 로그인(2단계)·잠금 해제·동기화·저장, 키 만들기와 풀기, 사이트 맞추기, TOTP. 메인 프로세스에서만. 릴리스 때 `tldts`·`hash-wasm`과 함께 한 파일로 묶어요 |

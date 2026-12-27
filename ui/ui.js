@@ -561,6 +561,19 @@ function fillAsk(a) {
     $("askAlways").hidden = true;
     return;
   }
+  if (a.kind === "stuck") {
+    // a page that answers nothing, while another was asked for in its tab
+    $("ask").classList.add("warn");
+    $("askIcon").innerHTML = `<use href="icons.svg#rk-i-alarm"/>`;
+    $("askWho").textContent = a.host;
+    $("askWhat").textContent = ["응답 없음", a.shared && `같은 사이트 탭 ${a.shared}개도 함께 끝남`].filter(Boolean).join(" · ");
+    $("askNo").textContent = "기다리기";
+    $("askNo").classList.remove("rk-btn--danger");
+    $("askYes").textContent = "페이지 끝내기";
+    $("askShut").hidden = true;
+    $("askAlways").hidden = true;
+    return;
+  }
   if (a.kind === "pass") {
     // a login just sent: RobinPass offers to keep it (main has the password, not this page)
     $("ask").classList.toggle("warn", !!a.error);
@@ -708,8 +721,9 @@ findText.addEventListener("keydown", (e) => {
 $("findNext").addEventListener("click", () => rove.send("rove:find", findText.value, true, true));
 $("findPrev").addEventListener("click", () => rove.send("rove:find", findText.value, false, true));
 $("findClose").addEventListener("click", () => { rove.send("rove:find-open", false); rove.send("rove:focus-page"); });
-rove.on("rove:found", ({ at, of }) => {
-  const c = $("findCount");
+rove.on("rove:found", (found) => {
+  const c = $("findCount"), { at, of } = found || {};
+  if (!found) { c.textContent = ""; c.classList.remove("none"); return; }
   c.textContent = findText.value ? `${of ? at : 0}/${of}` : "";
   c.classList.toggle("none", !!findText.value && !of);
 });

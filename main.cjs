@@ -821,7 +821,10 @@ function wire(tab) {
     tab.landed = false;
     if (d.initiator) passSent(tab);
     else forgetTyped(tab);
-    // a new page: the old one's questions and count go with it
+    // a new page: the old one's questions and count go with it. The search ends before the new page is there:
+    // ended after, the next one for the same words found nothing in it (a page of another site).
+    // One begun while the page is on its way goes on in it, Chromium's own doing
+    if (own() && tab.w.found?.tab === tab) dropFound();
     leaveSite(tab, d.url);
     blocked.delete(wc.id);
     // the reading page is ours (a data: address); anything else ends it
@@ -830,7 +833,6 @@ function wire(tab) {
     if (!d.url.startsWith("data:")) { tab.failed = null; tab.crashed = false; }
   });
   on("did-navigate", (e, url) => {
-    if (own() && tab.w.found?.tab === tab) dropFound();
     if (!own()) return;
     leaveSite(tab, url); // sent on to another site on the way
     tab.at = url;
@@ -1403,7 +1405,7 @@ function dropFound() {
 }
 function setFind(open) {
   findOpen = open;
-  if (!open) for (const t of tabs) t.view.webContents.stopFindInPage("clearSelection");
+  if (!open && cur.found) dropFound();
   layout();
   tell();
   if (open) { win.webContents.focus(); win.webContents.send("rove:focus-find"); }
@@ -1733,6 +1735,8 @@ function messages() {
   on("rove:zoom", (step) => zoom(Number(step) || 0));
   on("rove:find", (text, forward, next) => {
     if (!active) return;
+    // the same words again (a Hangul letter let go says them twice): they are found already, and looking anew went on to the second
+    if (text && !next && text === cur.findWords && cur.found?.tab === active) return;
     cur.findWords = String(text || "");
     if (!text) { active.view.webContents.stopFindInPage("clearSelection"); win.webContents.send("rove:found", { at: 0, of: 0 }); return; }
     find(String(text), forward !== false, !!next);

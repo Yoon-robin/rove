@@ -730,6 +730,7 @@ const findText = $("findText");
 rove.on("rove:focus-find", () => { $("find").hidden = false; findText.focus(); findText.select(); if (findText.value) rove.send("rove:find", findText.value, true, false); });
 findText.addEventListener("input", () => rove.send("rove:find", findText.value, true, false));
 findText.addEventListener("keydown", (e) => {
+  if (e.isComposing) return;
   if (e.key === "Enter") { e.preventDefault(); rove.send("rove:find", findText.value, !e.shiftKey, true); }
   if (e.key === "Escape") { e.preventDefault(); rove.send("rove:find-open", false); }
 });

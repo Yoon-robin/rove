@@ -38,11 +38,11 @@ function look() {
     on: new Map([...root.querySelectorAll(".rk-switch")].map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-checked")])),
     rows: new Map([...root.querySelectorAll(".list .item:is([data-url], [data-dl], [data-id])")].map((el) => [rowKey(el), el.getBoundingClientRect().top])) };
 }
-// the search field being typed in stays, and what is around it is drawn: taken out even for a moment, it ends the
+// the field being typed in (a search, a name) stays, and what is around it is drawn: taken out even for a moment, it ends the
 // Hangul letter being put together (한글 came out as ㅎ하한…). So whoever draws one sets its on…, and leaves its caret be
 function aroundField(html) {
   const field = document.activeElement;
-  if (field.type !== "search" || root.dataset.kind !== open.kind) return false;
+  if (!["search", "text"].includes(field.type) || root.dataset.kind !== open.kind) return false;
   const page = document.createElement("template");
   page.innerHTML = html;
   let there = page.content.getElementById(field.id);
@@ -171,7 +171,7 @@ rove.on("rove:state", (s) => {
   if (open?.kind === "menu" || open?.kind === "settings" || open?.kind === "search") draw();
   if (open?.kind === "drawer" && panel !== "history") draw();
   if (open?.kind === "pass" && s.pass?.state !== was) { pmsg = ""; draw(); }
-  else if (open?.kind === "pass" && s.pass?.synced !== fetched && !pbusy) draw();
+  else if (open?.kind === "pass" && s.pass?.synced !== fetched && !pbusy && !pagain) draw(); // (not over a password being typed)
   if (open?.kind === "site") drawSite(true);
   if (open?.kind === "tabs") drawTabs();
   if (open?.kind === "group") groupShown();
@@ -478,12 +478,14 @@ const otp = (c) => c.bad ? "—" : groups(c.code).map((g) => `<span>${esc(g)}</s
 const arc = (c) => String(100 - (Math.max(0, c.left - 1) / c.period) * 100);
 const codeLabel = (c) => `${c.name || c.host}${c.username ? `, ${c.username}` : ""}, 코드 ${c.code.split("").join(" ")}, 누르면 복사`;
 function stopTick() { clearTimeout(ptick); ptick = 0; }
+// the codes are what is shown (not the form that asks for the master password over them: drawn again, it lost what was typed)
+const codesShown = () => open?.kind === "pass" && pview === "codes" && state.pass?.state === "open" && !pagain;
 function startTick() {
   stopTick();
   const go = async () => {
-    if (open?.kind !== "pass" || pview !== "codes" || state.pass?.state !== "open") { ptick = 0; return; }
+    if (!codesShown()) { ptick = 0; return; }
     const list = await rove.ask("rove:pass-codes", pq);
-    if (open?.kind !== "pass" || pview !== "codes") { ptick = 0; return; }
+    if (!codesShown()) { ptick = 0; return; }
     const rows = [...root.querySelectorAll(".code[data-id]")];
     // a different list (synced, locked): draw it again; otherwise only the numbers move
     if (!list || list.length !== rows.length || list.some((c, i) => c.id !== rows[i].dataset.id)) { draw(); return; }
@@ -501,18 +503,19 @@ function startTick() {
   ptick = setTimeout(go, 1000 - (Date.now() % 1000) + 5);
 }
 const fetchedLabel = (p) => (p.synced ? `금고 다시 받기 · ${new Date(p.synced).toTimeString().slice(0, 5)}에 받음` : "금고 다시 받기");
+let passAsked = 0; // the last drawing begun: an earlier one, its answer come late, would show a locked vault's logins or empty a form
 async function drawPass() {
-  const mine = open;
+  const mine = open, turn = ++passAsked;
   const p = state.pass || { state: "none" };
   let items = [];
   let codes = [];
-  if (p.state === "open" && pview === "codes") codes = (await rove.ask("rove:pass-codes", pq)) || [];
-  else if (p.state === "open") {
+  if (p.state === "open" && !pagain && pview === "codes") codes = (await rove.ask("rove:pass-codes", pq)) || [];
+  else if (p.state === "open" && !pagain) {
     items = (await rove.ask("rove:pass-items", pq)) || [];
     if (ppeek === undefined) ppeek = (await rove.ask("rove:pass-peek")) || null;
   }
+  if (open !== mine || turn !== passAsked) return;
   stopTick();
-  if (open !== mine) return;
   const keepFocus = document.activeElement?.id;
   const keepCode = document.activeElement?.closest?.(".code")?.dataset.id;
   const msg = pmsg ? `<p class="msg${pmsg.bad ? " alarm" : ""}" role="status">${esc(pmsg.text)}</p>` : "";
@@ -558,7 +561,7 @@ async function drawPass() {
       ${msg}`;
   }
   paint(`<div class="scrim"></div><div class="pop pass rk-menu" role="dialog" aria-label="RobinPass">
-    <header>${icon("key")}<b>RobinPass</b><small>${esc(p.email || p.server || "")}</small>${p.state === "open" ? `<button class="btn" data-sync aria-label="${fetchedLabel(p)}" title="${fetchedLabel(p)}"${busy}>${icon("refresh")}</button><button class="btn" data-lock aria-label="잠그기" title="잠그기">${icon("lock")}</button>` : ""}</header>
+    <header>${icon("key")}<b>RobinPass</b><small>${esc(p.email || p.server || "")}</small>${p.state === "open" ? `<button class="btn" data-sync aria-label="${fetchedLabel(p)}" title="${fetchedLabel(p)}"${busy || (pagain ? " disabled" : "")}>${icon("refresh")}</button><button class="btn" data-lock aria-label="잠그기" title="잠그기">${icon("lock")}</button>` : ""}</header>
     ${body}</div>`);
   const box = root.querySelector(".pass");
   box.style.left = `${Math.max(8, Math.min(innerWidth - 348, (open.x || innerWidth) - 340))}px`;
@@ -618,7 +621,7 @@ async function drawPass() {
     say(r?.error || "인증 코드를 복사했어요 · 30초 뒤 지워요", !!r?.error);
     draw();
   }));
-  if (p.state === "open" && pview === "codes") startTick();
+  if (codesShown()) startTick();
   root.querySelectorAll(".item[data-id]").forEach((el) => {
     const fill = async () => { const r = await rove.ask("rove:pass-fill", el.dataset.id); if (again(r, el.dataset.id, "fill", el)) return; if (r?.error) { say(r.error, true); draw(); } };
     if (el.classList.contains("fill")) {
@@ -861,7 +864,7 @@ async function drawDrawer() {
   if (panel === "sites") list = (await rove.ask("rove:sites")) || [];
   if (panel === "extensions") list = (await rove.ask("rove:extensions")) || [];
   if (open !== mine) return;
-  const keepFocus = document.activeElement?.id === "q", keepName = document.activeElement?.id === "bname";
+  const keepFocus = document.activeElement?.id === "q";
   let body = "";
   if (panel === "history") {
     let last = "";
@@ -960,13 +963,13 @@ async function drawDrawer() {
   const name = root.querySelector("#bname");
   if (name) {
     const done = () => { const url = renaming; renaming = null; rove.send("rove:bookmark-rename", url, name.value); setTimeout(draw, 50); };
-    name.addEventListener("input", () => { renameText = name.value; });
-    name.addEventListener("keydown", (e) => {
+    name.oninput = () => { renameText = name.value; };
+    name.onkeydown = (e) => {
       if (e.key === "Enter") { e.preventDefault(); done(); }
       if (e.key === "Escape") { e.stopPropagation(); renaming = null; draw(); }
-    });
+    };
     root.querySelector("[data-rename-ok]").addEventListener("click", done);
-    if (renameNew) { name.focus(); name.select(); } else if (keepName) { name.focus(); name.setSelectionRange(name.value.length, name.value.length); }
+    if (renameNew) { name.focus(); name.select(); }
     renameNew = false;
   }
   root.querySelectorAll("[data-unstar]").forEach((b) => b.addEventListener("click", () => { rove.send("rove:unstar", b.dataset.unstar); setTimeout(draw, 50); }));

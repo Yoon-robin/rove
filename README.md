@@ -55,6 +55,7 @@ npm run build          # out/Rove-win32-x64/Rove.exe (약 360MB)
 | `setup/` | 설치 창 `RoveSetup.exe`(C# WPF, Windows에 들어 있는 .NET Framework 4 컴파일러로 `node setup/build.cjs`, 글꼴은 `python setup/font.py`): 최신 GitHub 릴리스를 받아 `%LOCALAPPDATA%\Rove`에 넣고 바로가기를 만듦, 관리자 권한 없음. `--uninstall`이면 지우기 창(설치된 앱의 제거가 `current\RoveSetup.exe --uninstall`을 엶) |
 | `install.cmd` | 같은 설치를 창 없이(명령 창) |
 | `test/drive.mjs` | 시험 드라이버 |
+| `test/setup-flow.mjs` | 설치 창 전체(받기·확인·지우기)를 만들어 낸 릴리스로 임시 폴더에서 시험 |
 | `tools/bench.mjs` | 켜는 시간·메모리·손맛 재기(다른 버전·Brave와 번갈아) |
 | `test/pass-account.cjs` | 시험용 Vaultwarden(https://localhost)에 임시 계정과 항목 둘 만들기(`codes`면 인증 코드 시험용 셋 더) |
 

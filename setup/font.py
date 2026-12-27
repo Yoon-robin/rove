@@ -1,5 +1,5 @@
 # Builds the setup window's font: Pretendard (SIL OFL 1.1, github.com/orioncactus/pretendard)
-# as three static weights (450, 550, 650: the V5 weights), cut down to the characters
+# as three static weights (450, 550, 650), cut down to the characters
 # Setup.cs shows. WPF reads neither woff2 nor variable fonts, hence static TrueType.
 #
 #   python setup/font.py [folder of PretendardVariable.subset.N.woff2, default ui/fonts/woff2-dynamic-subset]

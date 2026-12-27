@@ -16,7 +16,8 @@
 // --no-links leaves the shortcuts,
 // --links-to <dir> makes them in <dir>\Desktop and <dir>\Programs,
 // --no-open leaves Rove off, --go starts at once and quits at the end (exit code 1 on a failure),
-// --shot <png> [--state <s>] draws the window to a file and quits.
+// --shot <png> [--state <s>] [--wait <ms>] draws the window to a file and quits: at rest, or that
+// long after it opened with its movements on.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -36,10 +37,10 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using Path = System.IO.Path;
-using SPath = System.Windows.Shapes.Path;
 
 [assembly: AssemblyTitle("Rove 설치")]
 [assembly: AssemblyProduct("Rove")]
@@ -50,7 +51,6 @@ using SPath = System.Windows.Shapes.Path;
 
 static class Setup
 {
-    const string Base = "https://github.com/Yoon-robin/rove/releases/latest/download/";
     static readonly Regex Safe = new Regex(@"^[0-9A-Za-z][\w.-]{0,79}$");
     static readonly Regex Hex64 = new Regex("^[0-9a-f]{64}$");
 
@@ -66,13 +66,9 @@ static class Setup
     static CancellationTokenSource stop;
     static bool busy, done;
     static bool quitting, closed;   // quitting: the window was closed while installing
-    static readonly List<Step> steps = new List<Step>();
-
-    // the side column's rows: each step of the install, lit while it runs
-    class Step
-    {
-        public Border Row; public SPath Icon; public TextBlock Name; public string Shape;
-    }
+    static bool still, beating;   // still: a picture of a state at rest
+    // Windows set to show no animations: things only jump
+    static bool Moves { get { return !still && SystemParameters.ClientAreaAnimation; } }
 
     static T Part<T>(string name) where T : class { return (T)win.FindName(name); }
     static Brush Res(string key) { return (Brush)win.Resources[key]; }
@@ -81,6 +77,7 @@ static class Setup
     static int Main(string[] args)
     {
         string shot = null, state = null;
+        int wait = 0;
         for (int i = 0; i < args.Length; i++)
         {
             if (args[i] == "--home" && i + 1 < args.Length) { home = Path.GetFullPath(args[++i]); listed = false; }
@@ -93,6 +90,7 @@ static class Setup
             else if (args[i] == "--no-open") openAfter = false;
             else if (args[i] == "--shot" && i + 1 < args.Length) shot = args[++i];
             else if (args[i] == "--state" && i + 1 < args.Length) state = args[++i];
+            else if (args[i] == "--wait" && i + 1 < args.Length) int.TryParse(args[++i], out wait);
         }
         if (removing && !moved && listed)
         {
@@ -102,7 +100,7 @@ static class Setup
             if (name.Equals("current", StringComparison.OrdinalIgnoreCase) || name.StartsWith("app-", StringComparison.OrdinalIgnoreCase)) home = Path.GetDirectoryName(dir);
         }
         // a copy in %TEMP% does the removing: the exe in the folder would keep it from going
-        if (removing && !moved && Inside(Assembly.GetExecutingAssembly().Location, home))
+        if (removing && !moved && shot == null && Inside(Assembly.GetExecutingAssembly().Location, home))
         {
             var copy = Path.Combine(Path.GetTempPath(), "RoveSetup-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".exe");
             File.Copy(Assembly.GetExecutingAssembly().Location, copy);
@@ -119,6 +117,7 @@ static class Setup
         }
         if (Array.IndexOf(args, "--moved-test") >= 0) moved = true;
         ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+        still = shot != null && wait == 0;
         var app = new Application();
         app.ShutdownMode = ShutdownMode.OnMainWindowClose;
         using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("setup.xaml"))
@@ -127,12 +126,11 @@ static class Setup
         Wire();
         if (removing) WireRemove();
         if (!openAfter) Part<ToggleButton>("Open").IsChecked = false;
-        if (goNow) { win.WindowStartupLocation = WindowStartupLocation.Manual; win.Left = -10000; win.Top = -10000; }
+        if (goNow || shot != null) { win.WindowStartupLocation = WindowStartupLocation.Manual; win.Left = -10000; win.Top = -10000; win.ShowActivated = false; }
         if (shot != null)
         {
-            win.WindowStartupLocation = WindowStartupLocation.Manual; win.Left = -10000; win.Top = -10000;
             Draw(state);
-            win.Loaded += delegate { Shoot(shot); win.Close(); };
+            win.Loaded += async delegate { if (wait > 0) await Task.Delay(wait); Shoot(shot); win.Close(); };
         }
         else
         {
@@ -157,9 +155,10 @@ static class Setup
             {
                 var to = Path.Combine(dir, "RoveSetup-" + w + ".ttf");
                 if (File.Exists(to)) continue;
+                var part = to + "." + Process.GetCurrentProcess().Id + ".part";   // two windows opened at once
                 using (var s = asm.GetManifestResourceStream("RoveSetup-" + w + ".ttf"))
-                using (var f = File.Create(to + ".part")) s.CopyTo(f);
-                File.Move(to + ".part", to);
+                using (var f = File.Create(part)) s.CopyTo(f);
+                try { File.Move(part, to); } catch (IOException) { File.Delete(part); if (!File.Exists(to)) throw; }
             }
             return new FontFamily(new Uri(dir + "\\"), "./#Rove Setup Sans, Malgun Gothic, Segoe UI");
         }
@@ -168,7 +167,7 @@ static class Setup
 
     static void Wire()
     {
-        Part<TextBlock>("Folder").Text = home;
+        Part<TextBlock>("Folder").Text = home; Part<TextBlock>("Folder").ToolTip = home;
         MouseButtonEventHandler drag = delegate(object o, MouseButtonEventArgs e) { if (e.ButtonState == MouseButtonState.Pressed) win.DragMove(); };
         Part<Border>("Bar").MouseLeftButtonDown += drag;
         Part<Border>("Side").MouseLeftButtonDown += drag;
@@ -195,52 +194,51 @@ static class Setup
             t.Checked += slide; t.Unchecked += slide;
         }
         if (removing) return;
-        var stepsPanel = Part<StackPanel>("Steps");
-        AddStep(stepsPanel, "받기", "M12 4v11M7 10l5 5 5-5M5 20h14");
-        AddStep(stepsPanel, "파일 확인", "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6z");
-        AddStep(stepsPanel, "풀기", "M3 8V6a1 1 0 0 1 1-1h6l2 3h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM3 8h9");
-        AddStep(stepsPanel, "바로가기", "M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4");
         Part<Button>("Go").IsEnabled = false;
         Say("새 버전을 찾는 중", null);
+        Show(1, true);
     }
 
-    // the knob has jumped to its side (a template setter); it slides the 15px there, 165 ms ease-out.
-    // Windows set to show no animations: it only jumps.
+    // the knob has jumped to its side (a template setter); it slides the 15px there, 165 ms ease-out
     static void Slide(ToggleButton t)
     {
-        if (!SystemParameters.ClientAreaAnimation) return;
         var move = t.Template.FindName("Move", t) as TranslateTransform;
-        if (move == null) return;
-        var a = new System.Windows.Media.Animation.DoubleAnimation(t.IsChecked == true ? -15 : 15, 0, TimeSpan.FromMilliseconds(165));
-        a.EasingFunction = new System.Windows.Media.Animation.QuadraticEase { EasingMode = System.Windows.Media.Animation.EasingMode.EaseOut };
-        move.BeginAnimation(TranslateTransform.XProperty, a);
+        if (!Moves || move == null) return;
+        move.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(t.IsChecked == true ? -15 : 15, 0, TimeSpan.FromMilliseconds(165)) { EasingFunction = new QuadraticEase() });
     }
 
-    static void AddStep(StackPanel panel, string name, string shape)
+    // the name at the side: lit from its left as far as part (0..1) says; waiting: its feathers beat
+    // (as the wing of Robin's services does; down they go less far, the o is there)
+    static void Show(double part, bool waiting)
     {
-        var s = new Step { Shape = shape };
-        s.Icon = new SPath { Data = Geometry.Parse(shape), Stroke = Res("Soft"), StrokeThickness = 1.8, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round, Width = 24, Height = 24 };
-        var box = new Viewbox { Width = 14, Height = 14, Child = s.Icon, VerticalAlignment = VerticalAlignment.Center };
-        s.Name = new TextBlock { Text = name, FontSize = 14, FontWeight = FontWeight.FromOpenTypeWeight(550), Foreground = Res("Soft"), Margin = new Thickness(11, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center };
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(12, 0, 8, 0) };
-        line.Children.Add(box); line.Children.Add(s.Name);
-        s.Row = new Border { Height = 36, CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 0, 3), Child = line, Background = Brushes.Transparent };
-        panel.Children.Add(s.Row);
-        steps.Add(s);
+        var fill = Part<RectangleGeometry>("Fill");
+        part = Math.Max(0, Math.Min(1, part));
+        var to = new Rect(-20, -20, part == 0 ? 0 : 20 + 168 * part + (part == 1 ? 20 : 0), 98);
+        if (Moves) fill.BeginAnimation(RectangleGeometry.RectProperty, new RectAnimation(to, TimeSpan.FromMilliseconds(240)) { EasingFunction = new QuadraticEase() });
+        else { fill.BeginAnimation(RectangleGeometry.RectProperty, null); fill.Rect = to; }
+        // the same for a screen reader
+        var told = Part<ProgressBar>("Told");
+        told.Value = part * 100; told.IsIndeterminate = waiting;
+        told.Visibility = waiting || (part > 0 && part < 1) ? Visibility.Visible : Visibility.Collapsed;
+        if (waiting == beating) return;
+        beating = waiting;
+        // the unlit one under it stays still, so it would show behind a beating feather
+        Part<Canvas>("Dark").Visibility = waiting ? Visibility.Hidden : Visibility.Visible;
+        Beat(Part<RotateTransform>("UpperTurn"), RotateTransform.AngleProperty, 0.30, -14, 0.55, 3, 0.78, -2);
+        Beat(Part<RotateTransform>("LowerTurn"), RotateTransform.AngleProperty, 0.32, -8, 0.58, 5, 0.80, -3);
+        Beat(Part<TranslateTransform>("Lift"), TranslateTransform.YProperty, 0.30, 1.9, 0.58, -4.3, 0.80, 0.5);
     }
 
-    // 0..n-1: that step runs (and the ones before are done); n: all done; -1: none
-    static void Mark(int now, bool failed)
+    static void Beat(Animatable what, DependencyProperty of, params double[] atAndTo)
     {
-        for (int i = 0; i < steps.Count; i++)
-        {
-            var s = steps[i];
-            bool isDone = now < 0 ? false : i < now, isNow = i == now;
-            s.Row.Background = isNow ? Res("Chosen") : Brushes.Transparent;
-            s.Name.Foreground = isNow ? (failed ? Res("Alarm") : Res("Head")) : isDone ? Res("Text") : Res("Soft");
-            s.Icon.Stroke = isNow ? (failed ? Res("Alarm") : Res("Accent")) : isDone ? Res("Accent") : Res("Soft");
-            s.Icon.Data = Geometry.Parse(isDone ? "M5 12.5l4.5 4.5L19 7.5" : s.Shape);
-        }
+        if (!Moves) { what.BeginAnimation(of, null); return; }
+        if (!beating) { what.BeginAnimation(of, new DoubleAnimation(0, TimeSpan.FromMilliseconds(160)) { EasingFunction = new QuadraticEase() }); return; }
+        var a = new DoubleAnimationUsingKeyFrames { Duration = TimeSpan.FromSeconds(1.3), RepeatBehavior = RepeatBehavior.Forever };
+        var ease = new SineEase { EasingMode = EasingMode.EaseInOut };
+        a.KeyFrames.Add(new LinearDoubleKeyFrame(0, KeyTime.FromPercent(0)));
+        for (int i = 0; i < atAndTo.Length; i += 2) a.KeyFrames.Add(new EasingDoubleKeyFrame(atAndTo[i + 1], KeyTime.FromPercent(atAndTo[i]), ease));
+        a.KeyFrames.Add(new EasingDoubleKeyFrame(0, KeyTime.FromPercent(1), ease));
+        what.BeginAnimation(of, a);
     }
 
     static void Say(string what, string amount) { Say(what, amount, false); }
@@ -248,14 +246,10 @@ static class Setup
     {
         var st = Part<TextBlock>("Status");
         st.Text = what;
-        st.Foreground = bad ? Res("Alarm") : Res("Text");
-        Part<TextBlock>("Amount").Text = amount ?? "";
-    }
-
-    static void Progress(double part)
-    {
-        var track = Part<Grid>("Track");
-        Part<Border>("Fill").Width = Math.Max(0, Math.Min(1, part)) * Math.Max(0, track.ActualWidth);
+        st.Foreground = bad ? Res("AlarmText") : Res("Head");
+        var am = Part<TextBlock>("Amount");
+        am.Text = amount ?? ""; am.Visibility = amount == null ? Visibility.Collapsed : Visibility.Visible;
+        if (bad) Show(0, false);
     }
 
     static string Mb(long bytes) { return Math.Round(bytes / 1048576.0) + " MB"; }
@@ -277,7 +271,7 @@ static class Setup
             using (var c = Client())
             using (var t = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
             {
-                var r = await c.GetAsync(Base + "latest.json", t.Token);
+                var r = await c.GetAsync(Release.From + "latest.json", t.Token);
                 r.EnsureSuccessStatusCode();
                 json = await r.Content.ReadAsStringAsync();
             }
@@ -290,36 +284,35 @@ static class Setup
             if (!d.ContainsKey("build")) throw new InvalidDataException();
             var build = Convert.ToInt64(d["build"]).ToString(System.Globalization.CultureInfo.InvariantCulture);
             var lines = string.Join("\n", "rove-update", version, build, file, sha256, size.ToString(System.Globalization.CultureInfo.InvariantCulture));
-            if (!Ed25519.SignedByAny(ReleaseKeys.All, lines, d.ContainsKey("sig") ? d["sig"] as string : null)) throw new UnsignedException();
+            if (!Ed25519.SignedByAny(Release.Keys, lines, d.ContainsKey("sig") ? d["sig"] as string : null)) throw new UnsignedException();
         }
         catch (UnsignedException) { version = null; Say("latest.json의 서명이 맞지 않아요", null, true); Again(); return; }
         catch (InvalidDataException) { version = null; Say("latest.json이 이상해요", null, true); Again(); return; }
         catch (Exception) { version = null; Say("GitHub에 닿지 않아요", null, true); Again(); return; }
 
-        var shown = version.Split('-')[0];
-        Part<TextBlock>("Title").Text = "Rove " + shown;
-        Part<TextBlock>("Build").Text = version.Substring(shown.Length).TrimStart('-');
+        Part<TextBlock>("Build").Text = version.Split('-')[0];
         Part<TextBlock>("Size").Text = Mb(size);
         var have = File.Exists(Path.Combine(home, "app-" + version, "Rove.exe"));
         Say(have ? "이 버전은 이미 있어요" : "설치할 준비가 됐어요", null);
+        Show(1, false);
         var go = Part<Button>("Go");
         go.Content = "설치"; go.IsEnabled = true; go.Focus();
     }
 
-    // a failure: the blue button tries again from the top
+    // a failure: the pearl button tries again from the top
     static void Again()
     {
         if (goNow) { Environment.ExitCode = 1; win.Dispatcher.BeginInvoke(new Action(Quit)); }
         var go = Part<Button>("Go");
         go.Content = "다시"; go.IsEnabled = true;
         busy = false;
-        Part<Button>("Cancel").Content = "닫기";
+        Part<Button>("Cancel").Content = "닫기"; Part<Button>("Cancel").IsEnabled = true;
         foreach (var n in new[] { "Desk", "Menu", "Open" }) Part<ToggleButton>(n).IsEnabled = true;
     }
 
     static async void Go()
     {
-        if (version == null) { Say("새 버전을 찾는 중", null); Part<Button>("Go").IsEnabled = false; await Find(); return; }
+        if (version == null) { Say("새 버전을 찾는 중", null); Show(1, true); Part<Button>("Go").IsEnabled = false; await Find(); return; }
         busy = true; stop = new CancellationTokenSource();
         var go = Part<Button>("Go"); go.IsEnabled = false;
         Part<Button>("Cancel").Content = "멈추기";
@@ -332,30 +325,36 @@ static class Setup
             if (!File.Exists(Path.Combine(to, "Rove.exe")))
             {
                 var zip = Path.Combine(home, version + ".zip.part");
-                Mark(at = 0, false);
+                Say("받는 중", null);
+                Show(0, false);
                 await Fetch(zip);
-                Mark(at = 1, false);
-                Say("받은 파일을 확인했어요", "sha256");
-                Mark(at = 2, false);
+                at = 1;
                 Say("푸는 중", null);
+                Show(1, true);
                 var tmp = to + ".tmp";
                 await Task.Run(delegate
                 {
-                    if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
-                    ZipFile.ExtractToDirectory(zip, tmp);
-                    File.Delete(zip);
-                    if (!File.Exists(Path.Combine(tmp, "Rove.exe"))) throw new IOException("unpack");
-                    Directory.Move(tmp, to);
+                    try
+                    {
+                        if (Directory.Exists(tmp)) Directory.Delete(tmp, true);
+                        Unzip(zip, tmp);
+                        if (!File.Exists(Path.Combine(tmp, "Rove.exe"))) throw new IOException("unpack");
+                        Directory.Move(tmp, to);
+                    }
+                    catch { try { Directory.Delete(tmp, true); } catch { } throw; }
+                    finally { try { File.Delete(zip); } catch { } }
                 });
             }
-            Mark(at = 3, false);
+            stop.Token.ThrowIfCancellationRequested();
+            Part<Button>("Cancel").IsEnabled = false;   // the rest is a moment, and does not stop
+            at = 2;
             Say("바로가기를 만드는 중", null);
+            Show(1, true);
             await Task.Run(delegate { Link(to); if (listed) List(to); });
-            Mark(steps.Count, false);
-            Progress(1);
+            Show(1, false);
             done = true; busy = false;
-            Part<Button>("Cancel").Content = "닫기";
-            // closed while unpacking (that part can't stop): it is in, but Rove is not started
+            Part<Button>("Cancel").Content = "닫기"; Part<Button>("Cancel").IsEnabled = true;
+            // closed while the shortcuts were made: it is in, but Rove is not started
             if (quitting || (goNow && Part<ToggleButton>("Open").IsChecked != true)) { Quit(); return; }
             if (Part<ToggleButton>("Open").IsChecked == true)
             {
@@ -368,12 +367,27 @@ static class Setup
             Say("다 됐어요", "Rove " + version.Split('-')[0]);
             go.Content = "Rove 열기"; go.IsEnabled = true; go.Focus();
         }
-        catch (OperationCanceledException) { Mark(-1, false); Progress(0); Say("멈췄어요", null); Again(); go.Content = "설치"; }
-        catch (InvalidDataException) { Mark(at, true); Say("받은 파일이 깨졌어요(sha256이 달라요)", null, true); Again(); }
-        catch (HttpRequestException) { Mark(at, true); Say("받지 못했어요", null, true); Again(); }
-        catch (IOException) { Mark(at, true); Say(at == 2 ? "풀지 못했어요" : "넣지 못했어요", null, true); Again(); }
-        catch (Exception) { Mark(at, true); Say("넣지 못했어요", null, true); Again(); }
+        catch (OperationCanceledException) { Say("멈췄어요", null); Show(1, false); Again(); go.Content = "설치"; }
+        catch (InvalidDataException) { Say("받은 파일이 깨졌어요(sha256이 달라요)", null, true); Again(); }
+        catch (HttpRequestException) { Say("받지 못했어요", null, true); Again(); }
+        catch (IOException) { Say(at == 1 ? "풀지 못했어요" : "넣지 못했어요", null, true); Again(); }
+        catch (Exception) { Say("넣지 못했어요", null, true); Again(); }
         if (quitting) Quit();
+    }
+
+    // file by file, so that 멈추기 stops it between two of them
+    static void Unzip(string zip, string dir)
+    {
+        using (var z = ZipFile.OpenRead(zip))
+            foreach (var e in z.Entries)
+            {
+                stop.Token.ThrowIfCancellationRequested();
+                var to = Path.GetFullPath(Path.Combine(dir, e.FullName));
+                if (!Inside(to, dir)) throw new IOException("unpack");
+                if (e.Name == "") { Directory.CreateDirectory(to); continue; }
+                Directory.CreateDirectory(Path.GetDirectoryName(to));
+                e.ExtractToFile(to);
+            }
     }
 
     // the zip, hashed as it comes in; on a stop or a bad hash the part file goes
@@ -382,9 +396,10 @@ static class Setup
         try
         {
             using (var c = Client())
-            using (var r = await c.GetAsync(Base + file, HttpCompletionOption.ResponseHeadersRead, stop.Token))
+            using (var r = await c.GetAsync(Release.From + file, HttpCompletionOption.ResponseHeadersRead, stop.Token))
             {
                 r.EnsureSuccessStatusCode();
+                stop.Token.Register(r.Dispose);   // a read that waits for a silent server does not look at the token
                 long total = r.Content.Headers.ContentLength ?? size, got = 0, shown = -1;
                 using (var from = await r.Content.ReadAsStreamAsync())
                 using (var into = new FileStream(zip, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16, true))
@@ -402,7 +417,7 @@ static class Setup
                         {
                             shown = mb;
                             Say("받는 중", Mb(got) + " / " + Mb(total));
-                            Progress((double)got / total);
+                            Show((double)got / total, false);
                         }
                     }
                     h.TransformFinalBlock(buf, 0, 0);
@@ -410,7 +425,7 @@ static class Setup
                 }
             }
         }
-        catch { try { File.Delete(zip); } catch { } throw; }
+        catch { try { File.Delete(zip); } catch { } stop.Token.ThrowIfCancellationRequested(); throw; }
     }
 
     // current -> app-<version> (made beside, then swapped in, as update.cjs does), then the shortcuts
@@ -543,19 +558,12 @@ static class Setup
 
     static void WireRemove()
     {
-        win.Title = "Rove 지우기";
-        Part<TextBlock>("SideLabel").Text = "지우기";
+        win.Title = Part<TextBlock>("Title").Text = "Rove 지우기";
         Part<StackPanel>("InstallCards").Visibility = Visibility.Collapsed;
         Part<StackPanel>("RemoveCards").Visibility = Visibility.Visible;
-        Part<Grid>("Track").Visibility = Visibility.Collapsed;
         var go = Part<Button>("Go");
         go.Style = (Style)win.Resources["Danger"]; go.Content = "지우기"; go.IsDefault = false;
-        Part<TextBlock>("RFolder").Text = home;
-        var stepsPanel = Part<StackPanel>("Steps");
-        AddStep(stepsPanel, "Rove 끄기", "M6 6l12 12M18 6L6 18");
-        AddStep(stepsPanel, "파일 지우기", "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6");
-        AddStep(stepsPanel, "바로가기 지우기", "M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4");
-        AddStep(stepsPanel, "목록에서 빼기", "M4 7h16M4 12h16M4 17h16");
+        Part<TextBlock>("RFolder").Text = home; Part<TextBlock>("RFolder").ToolTip = home;
     }
 
     // what there is to remove
@@ -564,7 +572,6 @@ static class Setup
         var go = Part<Button>("Go");
         // the window opens on 닫기, the safe one (지우기 is not the default button either)
         Part<Button>("Cancel").Focus();
-        Part<TextBlock>("Title").Text = "Rove 지우기";
         if (!IsRove(home)) { Say("여기에는 Rove가 없어요", null, true); go.IsEnabled = false; if (goNow) { Environment.ExitCode = 1; Quit(); } return; }
         var cur = Current();
         var name = cur == null ? "" : Path.GetFileName(cur);
@@ -607,17 +614,18 @@ static class Setup
         int at = 0;
         try
         {
-            Mark(at = 0, false);
             Say("Rove를 닫는 중", null);
+            Show(1, true);
             await Task.Run(delegate
             {
                 if (after > 0) { try { using (var first = Process.GetProcessById(after)) first.WaitForExit(10000); } catch (ArgumentException) { } }
                 foreach (var p in Running()) { try { p.Kill(); p.WaitForExit(5000); } catch { } p.Dispose(); }
             });
-            Mark(at = 1, false);
+            at = 1;
             Say("파일을 지우는 중", null);
             await Task.Run(delegate
             {
+                if (!Directory.Exists(home)) return;   // again, after what came later failed
                 // the junctions first: removing one leaves what it points at
                 foreach (var j in new[] { "current", "current.next" }) { var d = Path.Combine(home, j); if (Directory.Exists(d)) Directory.Delete(d); }
                 foreach (var d in Directory.GetDirectories(home, "app-*")) Directory.Delete(d, true);
@@ -630,12 +638,11 @@ static class Setup
                     if (listed && Directory.Exists(roaming)) Directory.Delete(roaming, true);
                 }
             });
-            Mark(at = 2, false);
+            at = 2;
             Say("바로가기를 지우는 중", null);
             await Task.Run(delegate { foreach (var f in OurLinks()) File.Delete(f); });
-            Mark(at = 3, false);
             if (listed) await Task.Run(delegate { Unlist(); });
-            Mark(steps.Count, false);
+            Show(0, false);
             Say(mine ? "다 지웠어요" : "다 지웠어요. 방문 기록·즐겨찾기는 남겨 뒀어요", null);
             busy = false;
             go.Visibility = Visibility.Collapsed;
@@ -645,7 +652,6 @@ static class Setup
         }
         catch (Exception)
         {
-            Mark(at, true);
             Say(at == 1 ? "지우지 못했어요. 열린 파일이 있는지 봐 주세요" : "지우지 못했어요", null, true);
             busy = false;
             go.Content = "다시"; go.IsEnabled = true;
@@ -684,19 +690,33 @@ static class Setup
     // ---- for tests: the window in one of its states, drawn to a png -------------------------
     static void Draw(string state)
     {
-        if (removing) { win.Loaded += delegate { Look(); }; return; }
+        var go = Part<Button>("Go");
+        if (removing)
+        {
+            win.Loaded += delegate
+            {
+                Look();
+                if (state == "remove") { Say("파일을 지우는 중", null); Show(1, true); go.IsEnabled = Part<Button>("Cancel").IsEnabled = Part<Button>("Close").IsEnabled = Part<ToggleButton>("Mine").IsEnabled = false; }
+                else if (state == "removed") { Say("다 지웠어요. 방문 기록·즐겨찾기는 남겨 뒀어요", null); Show(0, false); go.Visibility = Visibility.Collapsed; Part<ToggleButton>("Mine").IsEnabled = false; }
+                else if (state == "bad") { Say("지우지 못했어요. 열린 파일이 있는지 봐 주세요", null, true); go.Content = "다시"; }
+            };
+            return;
+        }
+        if (state == "find") return;
         version = "1.1.3-20261126-1450-e5c59be"; size = 164742674;
-        Part<TextBlock>("Title").Text = "Rove 1.1.3";
-        Part<TextBlock>("Build").Text = "20261126-1450-e5c59be";
+        Part<TextBlock>("Build").Text = "1.1.3";
         Part<TextBlock>("Size").Text = Mb(size);
-        var go = Part<Button>("Go"); go.IsEnabled = true;
+        go.IsEnabled = true;
         win.Loaded += delegate
         {
-            if (state == "down") { Mark(0, false); Say("받는 중", Mb(69206016) + " / " + Mb(size)); Progress(0.42); go.IsEnabled = false; Part<Button>("Cancel").Content = "멈추기"; }
-            else if (state == "unpack") { Mark(2, false); Say("푸는 중", null); Progress(1); go.IsEnabled = false; }
-            else if (state == "done") { Mark(steps.Count, false); Say("다 됐어요", "Rove 1.1.3"); Progress(1); go.Content = "Rove 열기"; }
-            else if (state == "bad") { Mark(1, true); Say("받은 파일이 깨졌어요(sha256이 달라요)", null, true); go.Content = "다시"; }
-            else Say("설치할 준비가 됐어요", null);
+            bool busyNow = state == "down" || state == "unpack";
+            foreach (var n in new[] { "Desk", "Menu", "Open" }) Part<ToggleButton>(n).IsEnabled = !busyNow && state != "done";
+            if (busyNow) { go.IsEnabled = false; Part<Button>("Cancel").Content = "멈추기"; }
+            if (state == "down") { Say("받는 중", Mb(69206016) + " / " + Mb(size)); Show(0.42, false); }
+            else if (state == "unpack") { Say("푸는 중", null); Show(1, true); }
+            else if (state == "done") { Say("다 됐어요", "Rove 1.1.3"); Show(1, false); go.Content = "Rove 열기"; }
+            else if (state == "bad") { Say("받은 파일이 깨졌어요(sha256이 달라요)", null, true); go.Content = "다시"; }
+            else { Say("설치할 준비가 됐어요", null); Show(1, false); go.Focus(); }
         };
     }
 
@@ -710,7 +730,9 @@ static class Setup
         using (var dc = dv.RenderOpen())
         {
             dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(0x1c, 0x1e, 0x22)), null, new Rect(0, 0, root.ActualWidth + 32, root.ActualHeight + 32));
-            dc.DrawRectangle(new VisualBrush(root), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+            // the whole window (left out, the brush takes whatever its parts span); its margin holds the shadow
+            var all = new Rect(0, 0, root.ActualWidth + 32, root.ActualHeight + 32);
+            dc.DrawRectangle(new VisualBrush(root) { ViewboxUnits = BrushMappingMode.Absolute, Viewbox = all }, null, new Rect(0, 0, all.Width, all.Height));
         }
         bmp.Render(dv);
         var enc = new PngBitmapEncoder();

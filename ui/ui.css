@@ -1,32 +1,39 @@
-/* Rove's own screens, on the kit (robin-ui.css, V5): the top (tab strip on
-   the side face, toolbar on the page face) and the overlay (menus, the
-   address suggestions, the drawers). */
+/* Rove's own screens, on the kit (robin-ui.css, Mercury): the top (tab strip and
+   toolbar, one black face) and the overlay (menus, the address suggestions, the
+   drawers). What is on a face is told by its brightness, not by lines. */
+body.top { --rk-page: var(--rk-side); } /* main.cjs SIDE and PAGE say the same */
+.rk { letter-spacing: -.01em; --rk-glow: transparent; --rk-glow-strong: transparent; }
+.rk ::selection { background: rgb(165 149 247 / 34%); }
 html, body { height: 100%; }
 body.top { overflow: hidden; background: var(--rk-side); user-select: none; }
 button { font: inherit; }
 [hidden] { display: none !important; }
 
-.btn { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--rk-r); background: none; color: var(--rk-soft); cursor: pointer; transition: background-color var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
+.btn { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 99px; background: none; color: var(--rk-soft); cursor: pointer; transition: background-color var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
 .btn:hover { background: var(--rk-hover); color: var(--rk-head); }
 .btn:active { background: var(--rk-control-press); }
 .btn:disabled { opacity: 0.35; cursor: default; background: none; color: var(--rk-soft); }
 .btn .rk-ico { width: 17px; height: 17px; }
 .btn.on { color: var(--rk-accent); }
 
-/* ---- the tab strip: 40 high on the side face, room for the window's buttons at the right */
-.strip { display: flex; align-items: flex-end; gap: 4px; height: 40px; padding: 0 140px 0 8px; -webkit-app-region: drag; }
+/* ---- the tab strip: 40 high, the tabs pills in it, room for the window's buttons at the right */
+.strip { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 140px 0 8px; -webkit-app-region: drag; }
 .strip > * { -webkit-app-region: no-drag; }
 .strip .drag { flex: 1; align-self: stretch; -webkit-app-region: drag; }
-.mark { width: 24px; height: 24px; margin: 0 6px 8px 2px; font-size: 12px; -webkit-app-region: drag; }
+.mark { flex: none; width: 20px; height: 20px; margin: 0 8px 0 4px; -webkit-app-region: drag; }
 /* past the tabs' 44px least the strip scrolls sideways (no bar): a hidden overflow left those tabs out of reach */
-.tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; height: 100%; flex: 0 1 auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.tabs { position: relative; isolation: isolate; display: flex; align-items: center; gap: 2px; min-width: 0; height: 100%; flex: 0 1 auto; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .tabs-home .tabs { flex: 1 1 auto; }
 .tabs.more-left { -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px); mask-image: linear-gradient(90deg, transparent, #000 44px); }
 .tabs.more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); }
 .tabs.more-left.more-right { -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); }
-.tab { position: relative; display: flex; align-items: center; gap: 8px; flex: 0 1 220px; width: 220px; min-width: 44px; height: 32px; padding: 0 6px 0 10px; border-radius: var(--rk-r) var(--rk-r) 0 0; color: var(--rk-soft); font-size: 12px; cursor: default; transition: background-color var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
+.tab { position: relative; display: flex; align-items: center; gap: 8px; flex: 0 1 220px; width: 220px; min-width: 44px; height: 30px; padding: 0 5px 0 12px; border-radius: 99px; color: var(--rk-soft); font-size: 12px; cursor: default; transition: background-color var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
 .tab:hover { background: var(--rk-hover); color: var(--rk-text); }
-.tab[aria-selected="true"] { background: var(--rk-page); color: var(--rk-head); box-shadow: inset 0 1px 0 var(--rk-line), inset 1px 0 0 var(--rk-line), inset -1px 0 0 var(--rk-line); }
+/* the current tab's face is a part of its own, under every tab's words, so it can travel from the
+   tab before (ui.js glide); the peeked list (overlay.js) has none and draws it on the row */
+.tab .face { position: absolute; z-index: -1; left: 0; top: 0; width: 100%; height: 100%; border-radius: inherit; background: var(--rk-chosen); display: none; }
+.tab[aria-selected="true"] { background: none; color: var(--rk-head); }
+.tab[aria-selected="true"] .face { display: block; }
 .tab + .tab:not([aria-selected="true"]):not(:hover)::before { content: ''; position: absolute; left: -1px; top: 9px; bottom: 9px; width: 1px; background: var(--rk-line); }
 .tab[aria-selected="true"] + .tab::before, .tab:hover + .tab::before { display: none; }
 .tab .ic { display: grid; place-items: center; flex: none; width: 16px; height: 16px; }
@@ -34,40 +41,40 @@ button { font: inherit; }
 .tab .ic .rk-ico { width: 15px; height: 15px; color: var(--rk-faint); }
 /* a long title fades out at its end, as Chrome's do, instead of spending its last letters on "…" */
 .tab .t { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 18px), transparent); }
-.tab .x { width: 20px; height: 20px; border-radius: 5px; }
+.tab .x { width: 20px; height: 20px; }
 .tab .x .rk-ico { width: 12px; height: 12px; stroke-width: 2.2; }
 .tab:not([aria-selected="true"]):not(:hover) .x { opacity: 0; }
-.tab .snd { width: 20px; height: 20px; border-radius: 5px; margin-right: -4px; }
+.tab .snd { width: 20px; height: 20px; margin-right: -4px; }
 .tab .snd .rk-ico { width: 13px; height: 13px; }
 .tab.muted .snd { color: var(--rk-faint); }
 /* a tab a site is seeing (a tab share): the kit's indicator, a bar in the alarm colour */
-.tab.shown::after { content: ''; position: absolute; left: 10px; right: 10px; bottom: 0; height: 2px; border-radius: 2px; background: var(--rk-alarm); }
+.tab.shown::after { content: ''; position: absolute; left: 15px; right: 15px; bottom: 0; height: 2px; border-radius: 2px; background: var(--rk-alarm); }
 .tab.asleep .ic { opacity: .45; }
 .tab.asleep:not([aria-selected="true"]):not(:hover) .t { color: var(--rk-faint); }
 .tab.pinned { flex: none; width: 40px; min-width: 40px; padding: 0; justify-content: center; }
 .tab.pinned .t, .tab.pinned .x, .tab.pinned .snd { display: none; }
-.tab.paired:not([aria-selected="true"]) { box-shadow: inset 0 -2px 0 var(--rk-accent-soft); }
-.tab.paired[aria-selected="true"] { box-shadow: inset 0 1px 0 var(--rk-line), inset 1px 0 0 var(--rk-line), inset -1px 0 0 var(--rk-line), inset 0 -2px 0 var(--rk-accent); }
+.tab.paired:not([aria-selected="true"]) { box-shadow: inset 0 0 0 1px var(--rk-accent-soft); }
+.tab.paired[aria-selected="true"] { box-shadow: inset 0 0 0 1px var(--rk-accent); }
 .tab.dragging { z-index: 1; background: var(--rk-hover); color: var(--rk-head); }
-.tab.dragging[aria-selected="true"] { background: var(--rk-page); }
+.tab.dragging[aria-selected="true"] { background: none; }
 .tab.narrow .t { display: none; }
-.tab.narrow { padding: 0 6px; justify-content: center; }
+.tab.narrow { padding: 0 5px; justify-content: center; }
 .tab.narrow:not([aria-selected="true"]) .x { display: none; }
 .spin { width: 13px; height: 13px; border: 1.6px solid var(--rk-accent-soft); border-top-color: var(--rk-accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.new { width: 28px; height: 28px; margin-bottom: 2px; }
+.new { width: 28px; height: 28px; }
 /* a private window: a chip at the left of the top row */
-.priv { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; margin: 0 6px 8px 0; padding: 0 9px 0 7px; border-radius: 6px; background: var(--rk-chip-face); box-shadow: inset 0 0 0 1px var(--rk-chip-line); color: var(--rk-text); font-size: 12px; font-weight: var(--rk-w-strong); white-space: nowrap; -webkit-app-region: drag; }
+.priv { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 24px; margin: 0 6px 0 0; padding: 0 10px 0 8px; border-radius: 99px; background: var(--rk-chip-face); box-shadow: inset 0 0 0 1px var(--rk-chip-line); color: var(--rk-text); font-size: 12px; font-weight: var(--rk-w-strong); white-space: nowrap; -webkit-app-region: drag; }
 .priv .rk-ico { width: 14px; height: 14px; color: var(--rk-soft); }
 .tools > .priv { margin: 0 6px 0 2px; }
-.tabs-home { display: flex; align-items: flex-end; min-width: 0; height: 100%; flex: 0 1 auto; }
+.tabs-home { display: flex; align-items: center; min-width: 0; height: 100%; flex: 0 1 auto; }
 
 /* ---- tab groups: a label before the group's tabs, a line in its colour under them */
 [data-color="grey"] { --g: var(--rk-plain); }
 [data-color="blue"] { --g: var(--rk-accent); }
 [data-color="apricot"] { --g: var(--rk-note); }
 [data-color="white"] { --g: var(--rk-text); }
-.grp { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; align-self: center; height: 22px; min-width: 22px; margin: 8px 2px 0 6px; padding: 0 8px; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--g) 16%, transparent); color: var(--g); font: inherit; font-size: 12px; font-weight: var(--rk-w-strong); cursor: pointer; transition: background-color var(--rk-t-fast) ease-out; }
+.grp { display: inline-flex; align-items: center; justify-content: center; gap: 6px; flex: none; align-self: center; height: 22px; min-width: 22px; margin: 0 2px 0 6px; padding: 0 9px; border: 0; border-radius: 99px; background: color-mix(in srgb, var(--g) 16%, transparent); color: var(--g); font: inherit; font-size: 12px; font-weight: var(--rk-w-strong); cursor: pointer; transition: background-color var(--rk-t-fast) ease-out; }
 .grp:hover { background: color-mix(in srgb, var(--g) 26%, transparent); }
 .grp:focus-visible { outline: 0; box-shadow: 0 0 0 1px var(--rk-ring); }
 .grp .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--g); }
@@ -79,29 +86,29 @@ button { font: inherit; }
 .grp .rk-ico { display: none; width: 12px; height: 12px; stroke-width: 2.2; transition: transform var(--rk-t-fast) ease-out; }
 .grp.folded .rk-ico { transform: rotate(-90deg); }
 .tab.folded { display: none; }
-.tab .gl { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--g); display: none; }
+.tab .gl { position: absolute; left: 0; right: -2px; bottom: -4px; height: 2px; background: var(--g); display: none; }
 .tab.ing .gl { display: block; }
-.tab.ing.gend .gl { right: 6px; border-radius: 0 2px 2px 0; }
+.tab.ing.gend .gl { right: 10px; border-radius: 0 2px 2px 0; }
 
 /* ---- vertical tabs: the toolbar is the top row (the window's buttons over its right end), the tabs at the left */
 body.vertical .strip { display: none; }
 body.vertical .tools { height: 44px; padding-right: 146px; -webkit-app-region: drag; }
 body.vertical .tools > * { -webkit-app-region: no-drag; }
 body.vertical .ask, body.vertical .find { margin-left: var(--side); }
-.side { position: fixed; top: 44px; left: 0; bottom: 0; display: flex; flex-direction: column; width: var(--side); background: var(--rk-side); box-shadow: inset -1px 0 0 var(--rk-line-side); }
+.side { position: fixed; top: 44px; left: 0; bottom: 0; display: flex; flex-direction: column; width: var(--side); background: var(--rk-side); }
 body.full .side { display: none; }
 .sidenew { display: flex; align-items: center; gap: 10px; flex: none; height: 34px; margin: 8px 6px 6px; padding: 0 10px; border: 0; border-radius: var(--rk-r); background: none; color: var(--rk-soft); font: inherit; font-size: 12px; cursor: pointer; transition: background-color var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
 .sidenew:hover { background: var(--rk-hover); color: var(--rk-head); }
 .sidenew .rk-ico { width: 15px; height: 15px; }
 .sidelist { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rk-scroll) transparent; }
 .side .tabs { flex-direction: row; flex-wrap: wrap; align-items: stretch; align-content: flex-start; gap: 2px; height: auto; padding: 0 6px 8px; overflow: visible; }
-.side .tab { flex: 1 0 100%; width: auto; min-width: 0; height: 34px; border-radius: var(--rk-r); }
-.side .tab[aria-selected="true"] { background: var(--rk-chosen); box-shadow: none; }
-.side .tab.paired:not([aria-selected="true"]) { box-shadow: inset 2px 0 0 var(--rk-accent-soft); }
-.side .tab.paired[aria-selected="true"] { box-shadow: inset 2px 0 0 var(--rk-accent); }
+.side .tab { flex: 1 0 100%; width: auto; min-width: 0; height: 34px; }
+.side.peek .tab[aria-selected="true"] { background: var(--rk-chosen); }
+.side .tab.paired:not([aria-selected="true"]) { box-shadow: inset 0 0 0 1px var(--rk-accent-soft); }
+.side .tab.paired[aria-selected="true"] { box-shadow: inset 0 0 0 1px var(--rk-accent); }
 .side .tab::before { display: none; }
 .side .tab.pinned { flex: 0 0 40px; width: 40px; }
-.side .tab.shown::after { left: auto; right: 6px; top: 10px; bottom: 10px; width: 2px; height: auto; }
+.side .tab.shown::after { left: auto; right: 4px; top: 10px; bottom: 10px; width: 2px; height: auto; }
 .side .grp { flex: 1 0 100%; justify-content: flex-start; gap: 8px; height: 28px; margin: 6px 0 0; padding: 0 8px 0 13px; border-radius: var(--rk-r); background: none; font-size: 12px; }
 .side .grp:hover { background: var(--rk-hover); }
 .side .grp .dot { display: block; }
@@ -110,7 +117,7 @@ body.full .side { display: none; }
 .side .tab.ing { padding-left: 22px; }
 .side .tab .gl { top: 8px; bottom: 8px; left: 16px; right: auto; width: 2px; height: auto; border-radius: 1px; }
 .side .tab.ing.gend .gl { right: auto; }
-.sidefoot { display: flex; justify-content: flex-end; flex: none; padding: 6px; box-shadow: inset 0 1px 0 var(--rk-line-side); }
+.sidefoot { display: flex; justify-content: flex-end; flex: none; padding: 6px; }
 .sidefoot .btn { width: 32px; height: 32px; }
 .side.narrow .sidenew { justify-content: center; padding: 0; }
 .side.narrow .sidenew span { display: none; }
@@ -133,10 +140,10 @@ body.full .side { display: none; }
    overlay is cut to the list's own box, so it fills it */
 .side.peek { top: 0; width: 100%; }
 
-/* ---- the toolbar: 44 high on the page face, a line under */
-.tools { display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 8px; background: var(--rk-page); border-bottom: 1px solid var(--rk-line); }
-.address { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 160px; height: 32px; margin: 0 6px; padding: 0 2px 0 11px; border-radius: var(--rk-r); background: var(--rk-control); box-shadow: inset 0 0 0 1px var(--rk-control-line); transition: box-shadow var(--rk-t-fast) ease-out; }
-.address:hover { box-shadow: inset 0 0 0 1px var(--rk-control-line-hover); }
+/* ---- the toolbar: 44 high under the strip, on the same face */
+.tools { display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 8px 2px; background: var(--rk-page); }
+.address { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 160px; height: 32px; margin: 0 6px; padding: 0 2px 0 11px; border-radius: 99px; background: var(--rk-card); box-shadow: inset 0 0 0 1px transparent; transition: background-color var(--rk-t-fast) ease-out, box-shadow var(--rk-t-fast) ease-out; }
+.address:hover { background: var(--rk-control); }
 .address:focus-within { box-shadow: inset 0 0 0 1px var(--rk-ring); }
 .address input { flex: 1; min-width: 0; height: 100%; padding: 0; border: 0; background: none; color: var(--rk-head); font: inherit; font-size: 13px; outline: 0; user-select: text; }
 .address input::placeholder { color: var(--rk-faint); }
@@ -148,7 +155,7 @@ body.full .side { display: none; }
 .address.showing input { color: transparent; }
 /* the box draws the ring (.address:focus-within, .find input:focus): the kit's .rk :focus-visible outline would be a second one */
 .address input:focus-visible, .find input:focus-visible { outline: 0; }
-.address input::selection { background: rgb(75 125 254 / 35%); }
+.address input::selection { background: rgb(165 149 247 / 38%); }
 .address .star { width: 28px; height: 28px; }
 .address .star .rk-ico { width: 15px; height: 15px; }
 .address .star.on .rk-ico { fill: var(--rk-accent); }
@@ -164,7 +171,7 @@ body.full .side { display: none; }
 .actions.more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 32px), transparent); }
 .actions.more-left.more-right { -webkit-mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(90deg, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
 .actions[hidden] { display: none; }
-.actions::part(action) { flex: none; width: 32px; height: 32px; border-radius: var(--rk-r); background-size: 17px; cursor: pointer; transition: background-color var(--rk-t-fast) ease-out; }
+.actions::part(action) { flex: none; width: 32px; height: 32px; border-radius: 99px; background-size: 17px; cursor: pointer; transition: background-color var(--rk-t-fast) ease-out; }
 .actions::part(action):hover { background-color: var(--rk-hover); }
 .actions::part(action):active { background-color: var(--rk-control-press); }
 .actions::part(action):focus-visible { outline: 2px solid var(--rk-ring); outline-offset: 2px; }
@@ -175,8 +182,7 @@ body.full .side { display: none; }
 #downloads:not(.going) .tick { display: none; }
 
 /* ---- the ask bar: under the toolbar while a site asks or a program waits */
-.ask { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 18px; background: var(--rk-page); border-bottom: 1px solid var(--rk-line); box-shadow: inset 3px 0 0 var(--rk-accent); font-size: 13px; animation: drop var(--rk-t-fast) ease-out; }
-@keyframes drop { from { opacity: 0; } }
+.ask { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 18px; background: var(--rk-page); font-size: 13px; }
 .ask[hidden] { display: none; }
 .ask > .rk-ico { flex: none; width: 15px; height: 15px; color: var(--rk-accent); }
 .ask b { min-width: 0; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--rk-head); font-weight: var(--rk-w-strong); }
@@ -184,14 +190,13 @@ body.full .side { display: none; }
 .ask .rk-btn { flex: none; min-width: 56px; }
 .ask .btn { width: 28px; height: 28px; }
 .ask .btn .rk-ico { width: 14px; height: 14px; }
-.ask.warn { box-shadow: inset 3px 0 0 var(--rk-alarm); }
 .ask.warn > .rk-ico { color: var(--rk-alarm-text); }
 
 /* ---- the find row: under the toolbar while open */
-.find { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px 0 18px; background: var(--rk-page); border-bottom: 1px solid var(--rk-line); }
+.find { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px 0 18px; background: var(--rk-page); }
 .find[hidden] { display: none; }
 .find > .rk-ico { width: 14px; height: 14px; color: var(--rk-faint); }
-.find input { width: min(360px, 50vw); height: 30px; margin-left: 6px; padding: 0 10px; border: 0; border-radius: var(--rk-r); background: var(--rk-control); box-shadow: inset 0 0 0 1px var(--rk-control-line); color: var(--rk-head); font: inherit; font-size: 13px; outline: 0; user-select: text; }
+.find input { width: min(360px, 50vw); height: 30px; margin-left: 6px; padding: 0 12px; border: 0; border-radius: 99px; background: var(--rk-control); box-shadow: inset 0 0 0 1px var(--rk-control-line); color: var(--rk-head); font: inherit; font-size: 13px; outline: 0; user-select: text; }
 .find input:focus { box-shadow: inset 0 0 0 1px var(--rk-ring); }
 .find .count { min-width: 56px; padding: 0 8px; color: var(--rk-soft); font-size: 12px; }
 .find .count.none { color: var(--rk-alarm-text); }
@@ -206,8 +211,10 @@ body.full .side { display: none; }
 /* ---- the overlay: see-through, only what is open is drawn */
 body.overlay { overflow: hidden; background: transparent; user-select: none; }
 .scrim { position: fixed; inset: 0; }
-.pop { position: fixed; animation: in var(--rk-t) var(--rk-ease); }
-@keyframes in { from { opacity: 0; transform: translateY(-4px); } }
+.pop { position: fixed; }
+.rk-menu { padding: 8px; box-shadow: var(--shade); }
+.overlay { --shade: 0 0 0 1px var(--rk-hud-line), 0 16px 36px -10px rgb(0 0 0 / 55%); }
+.rk-menu__item:hover, .rk-menu__item:focus-visible { background: var(--rk-control); }
 /* a short window: the menu scrolls instead of running off the bottom (its last rows were out of reach) */
 /* under the toolbar, as the site and RobinPass boxes are: at 42px it covered ≡ itself, and pressing ≡ again to close it hit "새 탭" */
 .pop.menu { top: 82px; right: 8px; width: 248px; max-height: calc(100vh - 90px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rk-scroll) transparent; }
@@ -379,8 +386,8 @@ body.vertical .pop.tabfind { top: 48px; }
 @keyframes wait { to { opacity: 0.45; } }
 
 /* the address suggestions: the overlay is only as big as the list */
-.suggest { inset: 0; padding: 4px; border-radius: var(--rk-r); background: var(--rk-hud); box-shadow: 0 0 0 1px var(--rk-hud-line) inset; animation: none; }
-.suggest a { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px; border-radius: 6px; color: var(--rk-text); font-size: 13px; text-decoration: none; cursor: default; }
+.suggest { inset: 0; padding: 6px; border-radius: 20px; background: var(--rk-hud); box-shadow: 0 0 0 1px var(--rk-hud-line) inset; animation: none; }
+.suggest a { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 12px; border-radius: var(--rk-r); color: var(--rk-text); font-size: 13px; text-decoration: none; cursor: default; }
 .suggest a .rk-ico { width: 14px; height: 14px; color: var(--rk-faint); }
 /* a site's own icon at its 16px, its box kept to the marks' 14px so the titles stay in line */
 .suggest a > img.fav { flex: none; width: 16px; height: 16px; margin: 0 -1px; border-radius: 3px; }
@@ -392,11 +399,8 @@ body.vertical .pop.tabfind { top: 48px; }
 .suggest a .hit { color: var(--rk-accent); }
 
 /* the drawer: history, bookmarks, downloads, on the right under the toolbar */
-.drawer { top: 84px; right: 0; bottom: 0; display: flex; flex-direction: column; width: min(440px, 100vw); background: var(--rk-page); box-shadow: inset 1px 0 0 var(--rk-line), -1px 0 0 rgb(0 0 0 / 40%), -6px 0 16px -6px rgb(0 0 0 / 30%); animation-name: slide; }
-/* it sits on the window edge as the side pillar does (docs/brand.md V5): its own line and a short fall-off; the 40px
-   shadow it had lay over the page as a grey smear, plainest on a white one */
-@keyframes slide { from { opacity: 0; transform: translateX(8px); } }
-.drawer header { display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 14px; border-bottom: 1px solid var(--rk-line); }
+.drawer { top: 90px; right: 8px; bottom: 8px; display: flex; flex-direction: column; overflow: hidden; width: min(440px, calc(100vw - 16px)); border-radius: var(--rk-r-card); background: var(--rk-hud); box-shadow: var(--shade); }
+.drawer header { display: flex; align-items: center; gap: 8px; padding: 12px 10px 8px 12px; }
 .drawer header .rk-tabs { flex: 1; grid-auto-columns: auto; gap: 2px; }
 .drawer header .rk-tab { padding: 0 9px; white-space: nowrap; }
 .drawer .search { padding: 10px 12px 2px; }
@@ -423,7 +427,7 @@ body.vertical .pop.tabfind { top: 48px; }
 .drawer .item .btn .rk-ico { width: 14px; height: 14px; }
 .drawer .item:not(:hover):not(:focus-within) .btn.hover { opacity: 0; }
 .drawer .item .rk-meter { margin-top: 5px; }
-.drawer footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--rk-line); }
+.drawer footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 14px 14px; }
 /* a note that wraps breaks between words (keep-all), so no lone 요 drops to its own line */
 .drawer footer span { margin-right: auto; color: var(--rk-text); font-size: 13px; word-break: keep-all; text-wrap: pretty; }
 .drawer footer .where { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--rk-soft); }
@@ -432,8 +436,6 @@ body.vertical .pop.tabfind { top: 48px; }
 
 @media (prefers-reduced-motion: reduce) {
   .spin { animation: none; border-color: var(--rk-accent); }
-  .pop { animation: none; }
-  .ask { animation: none; }
   .scrim.dim.enter, .pop.share.enter, .share .grid.arrive .pic img, .share .pic.wait { animation: none; }
 }
 /* RobinPass 인증 코드: a pick between the logins and the codes, then a row per login with a
@@ -451,7 +453,7 @@ body.vertical .pop.tabfind { top: 48px; }
 .pass .code small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--rk-faint); font-size: 12px; line-height: 16px; }
 .pass .code .v { display: inline-flex; flex: none; gap: 0.4em; font: 500 18px/1 var(--rk-mono); letter-spacing: 0.03em; font-variant-numeric: tabular-nums; color: var(--rk-head); }
 .pass .code:disabled .v { color: var(--rk-faint); }
-.pass .code .v.fresh { animation: pass-code-new 240ms cubic-bezier(0.2, 0, 0, 1); }
+.pass .code .v.fresh { animation: pass-code-new 240ms var(--rk-ease); }
 @keyframes pass-code-new { from { opacity: 0.25; } }
 .pass .code .left { position: relative; display: grid; place-items: center; flex: none; width: 22px; height: 22px; }
 .pass .code .left svg { position: absolute; inset: 0; transform: rotate(-90deg); }
@@ -465,26 +467,65 @@ body.vertical .pop.tabfind { top: 48px; }
   .pass .code .v.fresh { animation: none; }
 }
 
-/* ---- V5.1: the feel (yoonrobin.xyz docs/brand.md "V5.1", 2026-11-26): a pressed button gives to
-   0.97, a tab's hover band is on in 90ms and off in 160ms, a menu grows from its corner (the
-   menu button at the top right), no slide. robin-ui.css carries the rest (light on top edges). */
+/* ---- the feel: a pressed button gives to 0.97, a tab's hover band is on in 90ms and off in 160ms */
 .btn { transition: background-color var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out, transform 200ms var(--rk-ease-out); }
 .btn:active:not(:disabled) { transform: scale(0.97); transition-duration: var(--rk-t-fast), var(--rk-t-fast), var(--rk-t-press); }
 .tab { transition: background-color var(--rk-t-out) ease-out, color var(--rk-t-out) ease-out; }
 .tab:hover { transition-duration: var(--rk-t-in); }
-.pop { transform-origin: top center; animation: rk-pop 150ms var(--rk-ease-out); }
-.pop.menu { transform-origin: top right; }
-/* opened from the keyboard (a shortcut, Enter or Space): there at once, like RobinCode's place menu
-   (brand.md V5.1: what the keyboard opens does not move) */
-.keyed .pop, .keyed .drawer { animation: none; }
+/* a box comes from the button it belongs to and goes back quicker; overlay.js paint() says when
+   (.enter once, .leaving when put away by hand). Opened from the keyboard it is there at once. */
+.pop { transform-origin: top center; }
+.pop.menu, .pop.pass { transform-origin: calc(100% - 20px) 0; }
+.pop.site { transform-origin: 20px 0; }
+.pop.tabfind, .pop.grpedit { transform-origin: 0 0; }
+.pop.rk-menu { animation: none; } /* the kit plays it at every drawing; a menu drawn again stays where it is */
+.pop.enter { animation: pop-in 220ms var(--rk-ease-out) backwards; }
+.pop.drawer.enter { animation-name: drawer-in; }
+.pop.suggest.enter { animation: fade 120ms ease-out; }
+.side.peek.enter { animation: unfold 200ms var(--rk-ease-out) backwards; }
+.leaving { pointer-events: none; }
+.leaving .pop { animation: pop-out 90ms ease-out forwards; }
+.leaving .pop.drawer { animation-name: drawer-out; }
+.leaving .pop.share, .leaving .scrim.dim { animation: gone 90ms ease-out forwards; }
+.keyed .pop.enter { animation: none; }
+@keyframes pop-in { from { opacity: 0; transform: translateY(-6px) scale(.95); } }
+@keyframes pop-out { to { opacity: 0; transform: scale(.98); } }
+@keyframes drawer-in { from { opacity: 0; transform: translateX(36px); } }
+@keyframes drawer-out { to { opacity: 0; transform: translateX(16px); } }
+@keyframes gone { to { opacity: 0; } }
+@keyframes unfold { from { clip-path: inset(0 188px 0 0); } }
+/* a switch drawn again in its other state: the knob crosses, the colour follows */
+.rk-switch.turned { animation: sw-off 200ms ease-out; }
+.rk-switch.turned::before { animation: knob-off 200ms var(--rk-ease-out); }
+.rk-switch.turned[aria-checked="true"] { animation-name: sw-on; }
+.rk-switch.turned[aria-checked="true"]::before { animation-name: knob-on; }
+@keyframes sw-on { from { background: var(--rk-switch-off); } }
+@keyframes sw-off { from { background: var(--rk-accent); } }
+@keyframes knob-on { from { transform: none; background: var(--rk-switch-knob); } }
+@keyframes knob-off { from { transform: translateX(15px); background: var(--rk-knob); } }
+/* a question from a site, a file coming down, a new version: they arrive on their own, so they show it */
+.ask { animation: ask-in 220ms var(--rk-ease-out); }
+@keyframes ask-in { from { opacity: 0; transform: translateY(-10px); } }
+#downloads, .newver { animation: arrive 260ms var(--rk-ease-out); }
+@keyframes arrive { from { opacity: 0; transform: scale(.7); } }
+#downloads .tick::after { transition: width 300ms linear; }
+.splitdrop .half { animation: half-in 180ms var(--rk-ease-out); }
+@keyframes half-in { from { opacity: 0; transform: scale(.97); } }
 @media (prefers-reduced-motion: reduce) {
   .btn:active:not(:disabled) { transform: none; }
-  .pop { animation: rk-fade-in 150ms ease-out; }
+  .pop.enter, .pop.drawer.enter, .side.peek.enter { animation: fade 150ms ease-out; }
+  .rk-switch.turned, .rk-switch.turned::before, .ask, #downloads, .newver, .splitdrop .half { animation: none; }
+  #downloads .tick::after { transition: none; }
 }
 
-/* what is on glows a little in its own colour (yoonrobin docs/brand.md V5.1, robin 11-26 glow "B"):
-   the kit's switches already do; here the blue icon of a toolbar button that is on */
-.btn.on .rk-ico, .address .star.on .rk-ico { filter: drop-shadow(0 0 5px var(--rk-glow-icon)); }
+/* the one in use of a few: pearl, dark words (Mercury). It is a face of its own under the words, so
+   it can travel from the one before (overlay.js carry) */
+.rk-tabs { position: relative; isolation: isolate; border-radius: 99px; background: var(--rk-side); box-shadow: none; padding: 3px; }
+.rk-tab { position: relative; border-radius: 99px; }
+.rk-tab[aria-selected="true"] { background: none; color: var(--rk-primary-text); }
+.rk-tab[aria-selected="true"] .rk-num { color: inherit; }
+.rk-tab[aria-selected="true"]::before { content: ''; position: absolute; z-index: -1; left: 0; top: 0; width: 100%; height: 100%; border-radius: inherit; background: var(--rk-primary); }
+.rk-btn { border-radius: 99px; }
 
 /* Windows high contrast (forced colors) drops box-shadows and backgrounds: the current tab,
    the address box and its focus ring would not show at all; real outlines and a border stay */

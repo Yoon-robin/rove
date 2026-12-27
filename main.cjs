@@ -72,8 +72,8 @@ const FIND = 44; // the find row under the toolbar, while open
 const ASK = 44; // the ask bar under the toolbar, while something asks
 const MARK = 24; // over two tabs side by side: each one's site (Brave shows the other's), the one in front lined
 const GAP = 4; // between them (it can be dragged)
-const SIDE = "#0a0e11"; // --rk-side
-const PAGE = "#0e1012"; // --rk-page
+const SIDE = "#000000"; // the strip (--rk-side)
+const PAGE = "#000000"; // the toolbar (ui.css body.top)
 const BAR = 44; // vertical tabs: the toolbar is the top row
 const SIDE_W = 240; // the tabs at the left
 const SIDE_NARROW = 52; // ... folded to their icons
@@ -586,11 +586,11 @@ function errorPage(url, code, what) {
   const why = { [-105]: `${host} 주소를 찾지 못했어요.`, [-106]: "인터넷 연결이 끊겼어요.", [-102]: `${host}에서 연결을 거부했어요.`, [-101]: `${host} 연결이 도중에 끊겼어요.`, [-312]: "브라우저가 막아 두는 포트라 열지 않았어요.", [-6]: "파일을 찾지 못했어요." };
   const body = why[code] || (code <= -200 && code > -300 ? `${host}의 인증서를 믿을 수 없어 열지 않았어요.` : `${host}에서 답이 없어요.`);
   return `<!doctype html><meta charset="utf-8"><title>${esc(host)}</title><meta name="color-scheme" content="dark">
-<style>html,body{margin:0;height:100%;background:#0e1012;color:#e6e7e9;font:450 14px/1.6 "Pretendard Variable",Pretendard,"Segoe UI","Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:break-word}
-body{display:grid;place-items:center}.b{width:min(440px,100%);box-sizing:border-box;padding:24px;margin-bottom:12vh}h1{margin:0 0 6px;font-size:18px;font-weight:650;color:#f0f0f0}
-p{margin:0;color:#8a8e94}code{display:block;margin:14px 0 18px;font:12px Consolas,monospace;color:#7d8187;word-break:break-all}
-a{display:inline-flex;align-items:center;height:32px;padding:0 14px;border-radius:7px;background:#3d6af0;color:#fff;text-decoration:none;font-weight:550}
-a:hover{background:#4b7dfe}</style><div class="b"><h1>${head}</h1><p>${esc(body)}</p><code>${esc(what)} (${code})</code><a href="${esc(url)}">다시 시도</a></div>`;
+<style>html,body{margin:0;height:100%;background:#000;color:#f5f5f7;font:500 14px/1.6 "Pretendard Variable",Pretendard,"Segoe UI","Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:break-word}
+body{display:grid;place-items:center}.b{width:min(440px,100%);box-sizing:border-box;padding:24px;margin-bottom:12vh}h1{margin:0 0 6px;font-size:18px;font-weight:650;color:#f5f5f7}
+p{margin:0;color:#b1b1b3}code{display:block;margin:14px 0 18px;font:12px Consolas,monospace;color:#8f8f94;word-break:break-all}
+a{display:inline-flex;align-items:center;height:32px;padding:0 14px;border-radius:99px;background:#d8d1fb;color:#0c0c0d;text-decoration:none;font-weight:550}
+a:hover{background:#e6e1fd}</style><div class="b"><h1>${head}</h1><p>${esc(body)}</p><code>${esc(what)} (${code})</code><a href="${esc(url)}">다시 시도</a></div>`;
 }
 
 // the extensions take every tab they are given as the chosen one and ask Rove to choose it (a tab
@@ -874,7 +874,7 @@ function editGroup(id) {
 // face), or the toolbar's when the tabs are at the left (44, on the page face).
 function titleBar() {
   if (!win) return;
-  try { win.setTitleBarOverlay({ color: settings.vertical ? PAGE : SIDE, symbolColor: "#8a8e94", height: settings.vertical ? BAR : 40 }); } catch { /* not on this system */ }
+  try { win.setTitleBarOverlay({ color: settings.vertical ? PAGE : SIDE, symbolColor: "#b1b1b3", height: settings.vertical ? BAR : 40 }); } catch { /* not on this system */ }
 }
 function setVertical(on) {
   settings.vertical = !!on;
@@ -1260,6 +1260,7 @@ function showOverlay(what) {
   if (what.kind === "pass") freshPass();
   if (what.kind === "drawer" && what.panel === "downloads") checkFiles(); // a file deleted since shows as such
   overlayOn = what;
+  clearTimeout(overlay.leaving);
   overlay.setVisible(true);
   layout();
   // a key pressed the moment a window opens: its pop-over page is still loading and would miss it
@@ -1267,13 +1268,18 @@ function showOverlay(what) {
   if (wc.isLoading()) wc.once("did-finish-load", () => { if (overlayOn === what) show(); });
   else show();
 }
-function hideOverlay() {
+// moving (only from a press beside the box): its page fades it out first (ui/overlay.js clear), then the view goes
+const OVERLAY_LEAVES = 100; // no longer: until it goes, a press on the page is lost
+function hideOverlay(moving) {
   if (!overlayOn) return;
+  const view = overlay, fades = moving === true && !["suggest", "peek", "splitdrag", "splitdrop"].includes(overlayOn.kind);
   const was = overlayOn.kind;
   overlayOn = null;
   if (was === "share") dropShare();
-  overlay.setVisible(false);
-  overlay.webContents.send("rove:overlay", null);
+  view.webContents.send("rove:overlay", null, fades);
+  clearTimeout(view.leaving);
+  if (fades) view.leaving = setTimeout(() => { if (view.webContents && !view.webContents.isDestroyed()) view.setVisible(false); }, OVERLAY_LEAVES);
+  else view.setVisible(false);
   win?.webContents.send("rove:overlay-closed", was);
 }
 
@@ -1395,7 +1401,7 @@ function keyAction(input, fromBar = false) {
   if (input.alt && k === "ArrowRight") return run(() => active?.view.webContents.navigationHistory.goForward());
   if (c && input.shift && k === "d") return run(starAll);
   if (c && k === "d") return run(star);
-  // keyed: opened from the keyboard, it is there at once (docs/brand.md V5.1)
+  // keyed: opened from the keyboard, it is there at once
   if (c && input.shift && k === "j") return run(() => devTools(active?.view.webContents, `showPanel("console")`));
   if (c && input.shift && k === "c") return run(() => devTools(active?.view.webContents, "enterInspectElementMode()"));
   if (c && k === "h") return run(() => showOverlay({ kind: "drawer", panel: "history", keyed: true }));
@@ -1578,7 +1584,7 @@ function messages() {
     }, 150);
   });
   on("rove:suggest-sel", (sel) => { if (overlayOn?.kind === "suggest") { overlayOn.sel = sel; overlay.webContents.send("rove:overlay", overlayOn); } });
-  on("rove:overlay", (what) => { if (what) showOverlay(what); else hideOverlay(); });
+  on("rove:overlay", (what, moving) => { if (what) showOverlay(what); else hideOverlay(moving); });
   on("rove:open", (url, inNew, tabId) => { hideOverlay(); if (!inNew && tabId && toTab(tabId)) return; if (inNew === "window") createWindow({ priv: !!cur?.private, urls: [String(url)] }); else if (inNew) newTab(String(url)); else go(String(url)); });
   on("rove:devtools", () => active?.view.webContents.toggleDevTools());
   on("rove:full", () => { fullTab = null; win.setFullScreen(!win.isFullScreen()); });
@@ -1953,7 +1959,7 @@ async function chooseWhere(d) {
 // ---- start ---------------------------------------------------------------------------
 // the pages' own sessions (tab: true) get the new tab and what it uses, nothing else of ours.
 // newtab.json: no visits from a private window's (priv)
-const FOR_TABS = /^\/(newtab\.(html|js|css)|robin-ui\.css|icons\.svg|fonts\/.+)$/;
+const FOR_TABS = /^\/(newtab\.(html|js|css)|robin-ui\.css|icons\.svg|rove\.svg|fonts\/.+)$/;
 function serveUi(p = protocol, { tab = false, priv = false } = {}) {
   p.handle("rove", (req) => {
     const u = new URL(req.url);
@@ -3016,7 +3022,7 @@ function createWindow({ priv = false, restore = null, urls = [], tab = null, at 
   const bw = new BrowserWindow({
     ...place, minWidth: 480, minHeight: 320,
     show: false, backgroundColor: SIDE, title: priv ? "Rove · 비공개" : "Rove", icon: join(__dirname, "rove.ico"),
-    titleBarStyle: "hidden", titleBarOverlay: { color: SIDE, symbolColor: "#8a8e94", height: 40 },
+    titleBarStyle: "hidden", titleBarOverlay: { color: SIDE, symbolColor: "#b1b1b3", height: 40 },
     webPreferences: { preload: join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
   });
   const w = { id: nextId++, win: bw, overlay: null, overlayOn: null, tabs: [], active: null, findOpen: false, split: null, fullTab: null, groups: [],
@@ -3240,7 +3246,7 @@ function testHooks() {
       const b = overlay.getBounds();
       parts.push({ img: await overlay.webContents.capturePage(), x: b.x, y: b.y });
     }
-    const html = `<body style="margin:0;width:${w}px;height:${h}px;position:relative;overflow:hidden;background:#0a0e11">` +
+    const html = `<body style="margin:0;width:${w}px;height:${h}px;position:relative;overflow:hidden;background:#000">` +
       parts.map((p) => `<img style="position:absolute;left:${p.x}px;top:${p.y}px;width:${p.img.getSize().width}px" src="${p.img.toDataURL()}">`).join("") + "</body>";
     const c = new W({ show: false, width: w, height: h, useContentSize: true, webPreferences: { offscreen: false, sandbox: true } });
     await c.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));

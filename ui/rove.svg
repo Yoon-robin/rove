@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 58" role="img" aria-label="Rove">
+  <defs>
+    <linearGradient id="wing0" x1="100%" y1="0%" x2="45%" y2="100%">
+      <stop offset="0%" stop-color="#cfc2ff"/>
+      <stop offset="100%" stop-color="#a595f7"/>
+    </linearGradient>
+    <linearGradient id="wing1" x1="100%" y1="0%" x2="45%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="50%" stop-color="#f2eeff"/>
+      <stop offset="100%" stop-color="#d3c9fc"/>
+    </linearGradient>
+    <linearGradient id="wing2" x1="100%" y1="0%" x2="45%" y2="100%">
+      <stop offset="0%" stop-color="#eee9ff"/>
+      <stop offset="50%" stop-color="#d0c4fb"/>
+      <stop offset="100%" stop-color="#ad9ef6"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#wing0)" d="M3 53V23a6 6 0 0 1 12 0v30a6 6 0 0 1-12 0Z"/>
+  <path fill="url(#wing1)" d="M3 47C3 29 15 16.5 30 16.5c4 0 7-.6 9-1.4 1.2-.5 2 .1 1.8 1.3C38.7 32 16 22 9.5 45Z"/>
+  <path fill="url(#wing2)" d="M3 47C6 31 20 29 34.8 27.1q1.2-.2.6 1C31 37 15 30 15 47v6a6 6 0 0 1-12 0Z"/>
+  <g stroke="#f5f5f7" stroke-width="12" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="62" cy="37.5" r="15.5"/>
+    <path d="M91 23l14 29 14-29"/>
+    <path d="M131.5 38h30a15.5 15.5 0 1 0-5 11"/>
+  </g>
+</svg>

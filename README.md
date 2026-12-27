@@ -50,7 +50,7 @@ npm run build          # out/Rove-win32-x64/Rove.exe (약 360MB)
 | `preload.cjs` | 우리 화면 둘에만: `rove.send/ask/on`, 이름이 `rove:`로 시작하는 것만 |
 | `ui/index.html`·`ui.js` | 위쪽: 탭 줄, 도구 줄, 묻기 띠, 찾기 줄 |
 | `ui/overlay.html`·`overlay.js` | 페이지 위 투명한 층: 메뉴(광고 막기 스위치), 주소 추천, 서랍(방문 기록·즐겨찾기·내려받기·사이트 권한), RobinPass, 사이트 정보, 화면 공유 고르기 |
-| `ui/robin-ui.css`·`icons.svg` | robin 브랜드 키트(V5)의 CSS와 아이콘 |
+| `ui/robin-ui.css`·`icons.svg` | robin 브랜드 키트(Mercury)의 CSS와 아이콘 |
 | `ui/fonts/` | Pretendard(SIL OFL 1.1, `LICENSE.txt`) |
 | `setup/` | 설치 창 `RoveSetup.exe`(C# WPF, Windows에 들어 있는 .NET Framework 4 컴파일러로 `node setup/build.cjs`, 글꼴은 `python setup/font.py`): 최신 GitHub 릴리스를 받아 `%LOCALAPPDATA%\Rove`에 넣고 바로가기를 만듦, 관리자 권한 없음. `--uninstall`이면 지우기 창(설치된 앱의 제거가 `current\RoveSetup.exe --uninstall`을 엶) |
 | `install.cmd` | 같은 설치를 창 없이(명령 창) |

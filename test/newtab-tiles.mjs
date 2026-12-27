@@ -11,8 +11,8 @@ const now = Date.now();
 for (const [u, n] of [["https://a.example/", 5], ["https://b.example/x", 3], ["https://c.example/", 1]]) for (let i = 0; i < n; i++) R.history.push({ url: u, title: u, at: now - i * 3600e3 });`;
 export default [
   { js: H + `R.newTab(); await sleep(1500);
-    const got = await PAGE("(() => { const b = document.querySelector('.brand'), f = document.getElementById('find'); return b && { name: b.textContent.replace(/\\\\s+/g, ''), mark: !!b.querySelector('.rk-mark'), above: b.getBoundingClientRect().bottom <= f.getBoundingClientRect().top, rm: [...document.querySelectorAll('#sites [data-hide]')].map((x) => x.getAttribute('aria-label')) }; })()");
-    return CHECK("the mark and Rove above the field, an × on each tile named for its site", got && got.name === "RRove" && got.mark && got.above && got.rm.join() === "a.example 빼기,b.example 빼기,c.example 빼기", got);` },
+    const got = await PAGE("(() => { const b = document.querySelector('.brand'), f = document.getElementById('find'); return b && { name: b.querySelector('img').alt, drawn: b.querySelector('img').naturalWidth > 0, above: b.getBoundingClientRect().bottom <= f.getBoundingClientRect().top, rm: [...document.querySelectorAll('#sites [data-hide]')].map((x) => x.getAttribute('aria-label')) }; })()");
+    return CHECK("the Rove wordmark above the field, an × on each tile named for its site", got && got.name === "Rove" && got.drawn && got.above && got.rm.join() === "a.example 빼기,b.example 빼기,c.example 빼기", got);` },
   { js: `await PAGE("document.querySelector('[data-hide=\\"b.example\\"]').click(), 1"); await sleep(1500);
     const got = { ...(await NT()), kept: R.settings.hiddenSites, url: R.active.view.webContents.getURL() };
     return CHECK("× on b.example: off the tiles, kept, the row says it with 되돌리기", got.sites.join() === "a.example,c.example" && got.kept?.join() === "b.example" && got.undo === "b.example 뺐어요되돌리기" && got.url === "rove://ui/newtab.html", got);` },

@@ -10,6 +10,80 @@ let panel = "history";
 let query = "";
 let sure = false; // "clear all" asked once
 
+// ---- motion ---------------------------------------------------------------------------
+// Each change draws its box again as a whole. paint() puts it up and moves what changed in it from
+// where it was: a box comes in once (ui.css .enter), a switch's knob crosses, the pearl face goes
+// to the choice made, rows close up over one taken out. A key's own changes are there at once.
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const EASE = "cubic-bezier(.23, 1, .32, 1)";
+const ENTER = 220, LEAVE = 90; // ui.css .enter, .leaving
+let hand = true; // the last thing used was the pointer, not a key
+addEventListener("pointerdown", () => { hand = true; }, true);
+addEventListener("keydown", () => { hand = false; }, true);
+const MENUS = ["menu", "settings", "search", "keys"]; // one place, one after another
+let cameAt = 0, leaving = 0;
+const rowKey = (el) => el.dataset.url || el.dataset.dl || el.dataset.id || "";
+const chosenIn = (tabs) => tabs.querySelector('[aria-selected="true"]')?.textContent.replace(/[\d\s]+$/, "");
+function look() {
+  const box = root.querySelector(".pop, .peek"), list = root.querySelector(".list, .sidelist");
+  if (!box) return null;
+  return { kind: root.dataset.kind, name: box.getAttribute("aria-label"), h: box.offsetHeight, asked: root.querySelector("input[type=search]")?.value || "",
+    scroll: list?.scrollTop || 0, chosen: [...root.querySelectorAll(".rk-tabs")].map(chosenIn),
+    on: new Map([...root.querySelectorAll(".rk-switch")].map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-checked")])),
+    rows: new Map([...root.querySelectorAll(".list .item:is([data-url], [data-dl], [data-id])")].map((el) => [rowKey(el), el.getBoundingClientRect().top])) };
+}
+function paint(html) {
+  clearTimeout(leaving);
+  root.classList.remove("leaving");
+  const was = look();
+  root.innerHTML = html;
+  root.dataset.kind = open.kind;
+  const box = root.querySelector(".pop, .peek");
+  if (!box || open.kind === "share") return; // the picker has its own (drawShare)
+  const redraw = was?.kind === open.kind, next = !redraw && was && MENUS.includes(was.kind) && MENUS.includes(open.kind);
+  if (!redraw && !next) cameAt = performance.now();
+  // drawn again while still coming in: it goes on from there
+  const since = performance.now() - cameAt;
+  if (since < ENTER && !next) { box.classList.add("enter"); box.style.animationDelay = `${-since}ms`; }
+  if (!was || !(redraw || next)) return;
+  const list = root.querySelector(".list");
+  const same = redraw && was.name === box.getAttribute("aria-label"), now = root.querySelector("input[type=search]")?.value || "";
+  if (list && same && was.asked === now) list.scrollTop = was.scroll;
+  if (calm.matches) return;
+  const go = (el, frames, duration = 220, more) => el.animate(frames, { duration, easing: EASE, ...more });
+  if (!hand) return;
+  for (const b of root.querySelectorAll(".rk-switch")) {
+    const before = was.on.get(b.getAttribute("aria-label"));
+    if (before && before !== b.getAttribute("aria-checked")) b.classList.add("turned");
+  }
+  if (next) {
+    if (was.h !== box.offsetHeight) go(box, [{ height: `${was.h}px`, overflow: "hidden" }, { height: `${box.offsetHeight}px`, overflow: "hidden" }], 240);
+    const side = MENUS.indexOf(open.kind) > MENUS.indexOf(was.kind) ? 14 : -14;
+    for (const el of box.children) go(el, [{ opacity: 0, translate: `${side}px 0` }, { opacity: 1, translate: "0 0" }]);
+  }
+  [...root.querySelectorAll(".rk-tabs")].forEach((tabs, i) => {
+    const on = tabs.querySelector('[aria-selected="true"]');
+    if (!was.chosen[i] || !on || chosenIn(tabs) === was.chosen[i]) return;
+    const from = [...tabs.children].find((b) => b.textContent.replace(/[\d\s]+$/, "") === was.chosen[i]);
+    if (!from) return;
+    go(on, [{ translate: `${from.offsetLeft - on.offsetLeft}px 0`, width: `${from.offsetWidth}px` }, { translate: "0 0", width: `${on.offsetWidth}px` }], 240, { pseudoElement: "::before" });
+    if (list) go(list, [{ opacity: 0 }, { opacity: 1 }], 180);
+  });
+  if (list && same && was.asked === now) for (const el of list.querySelectorAll(".item")) {
+    const top = was.rows.get(rowKey(el));
+    if (!rowKey(el) || top === undefined) continue;
+    const by = top - el.getBoundingClientRect().top;
+    if (by && Math.abs(by) < 120) go(el, [{ translate: `0 ${by}px` }, { translate: "0 0" }]);
+  }
+}
+// put away: by hand it fades back the way it came (main.cjs hideOverlay waits for it), else at once
+function clear(moving) {
+  clearTimeout(leaving);
+  if (!moving || calm.matches || !root.firstChild) { root.classList.remove("leaving"); root.innerHTML = ""; return; }
+  root.classList.add("leaving");
+  leaving = setTimeout(() => { root.classList.remove("leaving"); root.innerHTML = ""; }, LEAVE);
+}
+
 rove.on("rove:state", (s) => {
   const was = state.pass?.state, fetched = state.pass?.synced;
   state = s;
@@ -24,7 +98,7 @@ rove.on("rove:state", (s) => {
   document.body.classList.toggle("vertical", !!s.vertical);
 });
 rove.ask("rove:state").then((s) => { if (s) state = s; });
-rove.on("rove:overlay", (what) => {
+rove.on("rove:overlay", (what, moving) => {
   const was = open?.kind;
   open = what;
   // opened from the keyboard: no motion (ui.css .keyed)
@@ -35,14 +109,15 @@ rove.on("rove:overlay", (what) => {
   if (what?.kind === "site" && was !== "site") { siteSure = false; siteMsg = null; siteKey = ""; }
   if (what?.kind === "tabs" && was !== "tabs") { tq = ""; tsel = 0; }
   if (what?.kind === "drawer" && was !== "drawer") { importing = null; importMsg = null; renaming = null; }
+  if (what && what.kind !== was && !(MENUS.includes(was) && MENUS.includes(what.kind))) hand = !what.keyed; // from box to box: how it was pressed there
   if (what?.importing) importing = true; // the first run's 가져오기: straight to the browsers list
   if (what?.kind === "share" && was !== "share") { shareFrom = what.screens.length ? "screens" : "windows"; sharePick = null; shareSound = true; }
-  draw();
+  if (what) draw(); else clear(moving);
 });
-const shut = () => rove.send("rove:overlay", null);
+const shut = () => rove.send("rove:overlay", null, hand && !calm.matches); // by hand it may take its leave
 
 function draw() {
-  if (!open) { root.innerHTML = ""; return; }
+  if (!open) return;
   if (open.kind === "suggest") return drawSuggest();
   if (open.kind === "menu") return drawMenu();
   if (open.kind === "keys") return drawKeys();
@@ -73,10 +148,10 @@ function drawPeek() {
     const cls = ["tab", t.pinned && "pinned", t.asleep && "asleep", g && "ing", g?.collapsed && "folded", g && state.tabs[i + 1]?.group !== t.group && "gend"].filter(Boolean).join(" ");
     return `${label}<div class="${cls}" role="tab" aria-selected="${t.id === state.active}" data-id="${t.id}"${g ? ` data-color="${esc(g.color)}"` : ""} title="${esc(t.title || t.url)}"><span class="ic">${face(t)}</span><span class="t">${esc(t.title || host(t.url))}</span><button class="btn x" type="button" aria-label="탭 닫기" tabindex="-1">${icon("close")}</button><i class="gl"></i></div>`;
   }).join("");
-  root.innerHTML = `<nav class="side peek" aria-label="탭">
+  paint(`<nav class="side peek" aria-label="탭">
     <button class="sidenew" type="button" title="새 탭 (Ctrl+T)">${icon("plus")}<span>새 탭</span></button>
     <div class="sidelist"><div class="tabs">${rows}</div></div>
-    <div class="sidefoot"><button class="btn" type="button" aria-label="탭 이름 보이기" title="탭 이름 보이기">${icon("sidebar")}</button></div></nav>`;
+    <div class="sidefoot"><button class="btn" type="button" aria-label="탭 이름 보이기" title="탭 이름 보이기">${icon("sidebar")}</button></div></nav>`);
   const list = root.querySelector(".sidelist");
   list.scrollTop = was ?? open.scroll ?? 0;
   root.querySelector(".sidenew").addEventListener("click", () => rove.send("rove:new-tab"));
@@ -99,13 +174,13 @@ function drawGroup() {
   const g = (state.groups || []).find((x) => x.id === open.id);
   if (!g) { shut(); return; }
   const id = g.id;
-  root.innerHTML = `<div class="scrim"></div><div class="pop grpedit rk-menu" role="dialog" aria-label="탭 묶음">
+  paint(`<div class="scrim"></div><div class="pop grpedit rk-menu" role="dialog" aria-label="탭 묶음">
     <div class="gform"><input class="rk-input" id="gname" maxlength="40" placeholder="${esc(COLORS[g.color])}" aria-label="묶음 이름" value="${esc(g.name)}">
     <div class="swatches" role="radiogroup" aria-label="색">${Object.entries(COLORS).map(([c, n]) => `<button type="button" class="sw" data-color="${c}" role="radio" aria-checked="${g.color === c}" aria-label="${n}" title="${n}"></button>`).join("")}</div></div>
     <hr>
     <button class="rk-menu__item" data-do="newtab" role="menuitem">${icon("plus")}묶음에 새 탭</button>
     <button class="rk-menu__item" data-do="ungroup" role="menuitem">${icon("tabs")}묶음 풀기</button>
-    <button class="rk-menu__item" data-do="close" role="menuitem">${icon("close")}묶음 닫기</button></div>`;
+    <button class="rk-menu__item" data-do="close" role="menuitem">${icon("close")}묶음 닫기</button></div>`);
   const box = root.querySelector(".grpedit");
   box.style.left = `${Math.max(8, Math.min(innerWidth - 256, open.x || 8))}px`;
   box.style.top = `${Math.max(8, Math.min(innerHeight - 220, open.y || 48))}px`;
@@ -131,7 +206,7 @@ function groupShown() {
 
 // ---- the gap between two tabs side by side, dragged (over everything while it lasts) ----
 function drawSplitDrag() {
-  root.innerHTML = `<div class="scrim splitdrag"></div>`;
+  paint(`<div class="scrim splitdrag"></div>`);
   let raf = 0;
   const move = (e) => {
     if (!(e.buttons & 1)) { end(); return; }
@@ -148,7 +223,7 @@ function drawSplitDrag() {
 // (the strip still holds the pointer and sends the drop; if a release lands here, it is sent here)
 function drawSplitDrop() {
   const f = state.frame || { top: 84, left: 0 }, { side, id, was } = open;
-  root.innerHTML = `<div class="scrim splitdrop"><div class="half ${side === "left" ? "l" : "r"}"><span>여기에 놓으면 나란히 보기</span></div></div>`;
+  paint(`<div class="scrim splitdrop"><div class="half ${side === "left" ? "l" : "r"}"><span>여기에 놓으면 나란히 보기</span></div></div>`);
   Object.assign(root.firstChild.style, { top: `${f.top}px`, left: `${f.left}px` }); // the page's area (no inline style: CSP)
   root.firstChild.addEventListener("mouseup", () => { rove.send("rove:split-drop", id, side, was); shut(); }, { once: true });
 }
@@ -174,11 +249,11 @@ async function drawTabs() {
     return `<div class="item${on}" role="option" aria-selected="${n === tsel}" data-n="${n}">${icon("clock")}<div class="w"><b>${esc(host(r.u))}</b><small>${esc(r.u)}</small></div></div>`;
   };
   const keep = document.activeElement?.id === "tq";
-  root.innerHTML = `<div class="scrim"></div><div class="pop tabfind rk-menu" role="dialog" aria-label="탭 찾기">
+  paint(`<div class="scrim"></div><div class="pop tabfind rk-menu" role="dialog" aria-label="탭 찾기">
     <div class="search"><input class="rk-input" id="tq" type="search" placeholder="탭 찾기" spellcheck="false" value="${esc(tq)}" role="combobox" aria-expanded="true" aria-controls="tl"></div>
     <div class="list" id="tl" role="listbox">${live.length ? `<div class="rk-label">열린 탭 <span class="rk-num">${live.length}</span></div>${rows.slice(0, live.length).map(row).join("")}` : ""}
     ${gone.length ? `<div class="rk-label">닫은 탭</div>${rows.slice(live.length).map((r, i) => row(r, live.length + i)).join("")}` : ""}
-    ${rows.length ? "" : `<div class="rk-empty">${icon("search")}찾은 탭이 없어요</div>`}</div></div>`;
+    ${rows.length ? "" : `<div class="rk-empty">${icon("search")}찾은 탭이 없어요</div>`}</div></div>`);
   const go = (n) => { const r = rows[n]; if (!r) return; if (r.kind === "tab") rove.send("rove:select", r.t.id); else rove.send("rove:new-tab", r.u); shut(); };
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   const input = root.querySelector("#tq");
@@ -220,13 +295,13 @@ async function drawSite(fromState) {
   const clear = !web ? "" : siteSure
     ? `<div class="confirm"><span>쿠키와 저장된 데이터를 지울까요?</span><button class="rk-btn rk-btn--small" data-no>그만두기</button><button class="rk-btn rk-btn--small rk-btn--danger-fill" data-yes>지우기</button></div>`
     : `<button class="rk-menu__item" data-clear role="menuitem">${icon("trash")}사이트 데이터 지우기</button>`;
-  root.innerHTML = `<div class="scrim"></div><div class="pop site rk-menu${s.conn === "plain" ? " plain" : ""}" role="dialog" aria-label="사이트 정보">
+  paint(`<div class="scrim"></div><div class="pop site rk-menu${s.conn === "plain" ? " plain" : ""}" role="dialog" aria-label="사이트 정보">
     <header>${icon(ic)}<div class="w"><b>${esc(s.host)}</b>${conn ? `<small class="${s.conn === "plain" ? "alarm" : ""}">${conn}</small>` : ""}</div></header>
     ${perms ? `<div class="rk-label">권한</div>${perms}` : ""}
     ${ads || awake ? `<hr>${ads}${awake}` : ""}
     <hr>${clear}
     <button class="rk-menu__item" data-all role="menuitem">${icon("lock")}모든 사이트 권한</button>
-    ${siteMsg ? `<p class="msg${siteMsg.bad ? " alarm" : ""}" role="status">${esc(siteMsg.text)}</p>` : ""}</div>`;
+    ${siteMsg ? `<p class="msg${siteMsg.bad ? " alarm" : ""}" role="status">${esc(siteMsg.text)}</p>` : ""}</div>`);
   const box = root.querySelector(".site");
   box.style.left = `${Math.max(8, Math.min(innerWidth - 328, (open.x || 8) - 8))}px`;
   box.style.top = `${open.y || 84}px`;
@@ -271,12 +346,12 @@ function drawShare() {
   const cards = lists[shareFrom].map((it) => `<button class="src" type="button" data-id="${esc(it.id)}" aria-pressed="${picked(it)}">
       <span class="pic${wait(it) ? " wait" : ""}">${face(it)}</span><span class="nm">${esc(it.self ? `이 탭 · ${it.name}` : it.name)}</span>${kind === "tab" && it.host ? `<small>${esc(it.host)}</small>` : ""}</button>`).join("");
   const sound = o.audio && sharePick && sharePick.kind !== "window";
-  root.innerHTML = `<div class="scrim dim${enter}"></div><div class="pop share rk-menu${enter}" role="dialog" aria-modal="true" aria-label="화면 공유" aria-busy="${!!o.loading}">
+  paint(`<div class="scrim dim${enter}"></div><div class="pop share rk-menu${enter}" role="dialog" aria-modal="true" aria-label="화면 공유" aria-busy="${!!o.loading}">
     <header>${icon("image")}<b>${esc(o.host)}</b><small>화면 공유</small></header>
     <div class="from"><div class="rk-tabs" role="tablist">${Object.keys(names).map((k) => `<button class="rk-tab" role="tab" data-from="${k}" aria-selected="${k === shareFrom}">${names[k]} <span class="rk-num">${lists[k].length}</span></button>`).join("")}</div></div>
     <div class="grid${arrive}">${cards || `<div class="rk-empty">${icon("image")}${names[shareFrom]}이 없어요</div>`}</div>
     <footer>${sound ? `<label class="sound"><input class="rk-check" type="checkbox" data-sound${shareSound ? " checked" : ""}>소리도 공유</label>` : ""}
-      <button class="rk-btn" type="button" data-cancel>취소</button><button class="rk-btn rk-btn--primary" type="button" data-go${sharePick ? "" : " disabled"}>공유</button></footer></div>`;
+      <button class="rk-btn" type="button" data-cancel>취소</button><button class="rk-btn rk-btn--primary" type="button" data-go${sharePick ? "" : " disabled"}>공유</button></footer></div>`);
   const go = () => { if (sharePick) rove.send("rove:share", o.id, sharePick, shareSound); };
   root.querySelector("[data-cancel]").addEventListener("click", shut);
   root.querySelector("[data-go]").addEventListener("click", go);
@@ -394,9 +469,9 @@ async function drawPass() {
       ${ppeek && !ppeek.known ? `<div class="save">${icon("plus")}<div class="w"><b>${esc(ppeek.host)}</b><small>${esc(ppeek.username || "아이디 없음")}</small></div><button class="rk-btn rk-btn--small rk-btn--primary" data-save${busy}>금고에 저장</button></div>` : ""}
       ${msg}`;
   }
-  root.innerHTML = `<div class="scrim"></div><div class="pop pass rk-menu" role="dialog" aria-label="RobinPass">
+  paint(`<div class="scrim"></div><div class="pop pass rk-menu" role="dialog" aria-label="RobinPass">
     <header>${icon("key")}<b>RobinPass</b><small>${esc(p.email || p.server || "")}</small>${p.state === "open" ? `<button class="btn" data-sync aria-label="${fetchedLabel(p)}" title="${fetchedLabel(p)}"${busy}>${icon("refresh")}</button><button class="btn" data-lock aria-label="잠그기" title="잠그기">${icon("lock")}</button>` : ""}</header>
-    ${body}</div>`;
+    ${body}</div>`);
   const box = root.querySelector(".pass");
   box.style.left = `${Math.max(8, Math.min(innerWidth - 348, (open.x || innerWidth) - 340))}px`;
   box.style.top = `${open.y || 84}px`;
@@ -506,7 +581,7 @@ function drawSuggest() {
   const kinds = { search: "search", go: "globe", bookmark: "star", history: "clock", tab: "tabs" };
   // (a search or go row is the typed text itself: nothing to mark in it)
   const marked = (it, text) => (it.kind === "search" || it.kind === "go" ? esc(text) : hits(text, open.typed));
-  root.innerHTML = `<div class="pop suggest" role="listbox">${open.items.map((it, i) => `<a role="option" data-i="${i}" class="${i === open.sel ? "sel" : ""}" aria-selected="${i === open.sel}">${it.kind === "history" || it.kind === "tab" ? site(it, kinds[it.kind]) : icon(kinds[it.kind])}<b>${marked(it, it.title)}</b>${it.kind === "bookmark" || it.kind === "history" ? `<small>${marked(it, host(it.url))}</small>` : it.kind === "search" ? "<small>검색</small>" : it.kind === "tab" ? "<small>탭으로 전환</small>" : ""}</a>`).join("")}</div>`;
+  paint(`<div class="pop suggest" role="listbox">${open.items.map((it, i) => `<a role="option" data-i="${i}" class="${i === open.sel ? "sel" : ""}" aria-selected="${i === open.sel}">${it.kind === "history" || it.kind === "tab" ? site(it, kinds[it.kind]) : icon(kinds[it.kind])}<b>${marked(it, it.title)}</b>${it.kind === "bookmark" || it.kind === "history" ? `<small>${marked(it, host(it.url))}</small>` : it.kind === "search" ? "<small>검색</small>" : it.kind === "tab" ? "<small>탭으로 전환</small>" : ""}</a>`).join("")}</div>`);
   root.querySelectorAll("a").forEach((a) => a.addEventListener("mousedown", (e) => {
     e.preventDefault();
     const it = open.items[Number(a.dataset.i)];
@@ -538,7 +613,7 @@ function drawMenu() {
   // and where it was scrolled: in a short window a redraw threw it back to the top, so with a download going the lower rows were out of reach
   const top = root.querySelector(".pop.menu")?.scrollTop || 0;
   // a ready update's relaunch row comes first, as in Chrome's and Brave's menu: at the bottom it was below the fold of a 1280×800 window
-  root.innerHTML = `<div class="scrim"></div><div class="pop menu rk-menu" role="menu">
+  paint(`<div class="scrim"></div><div class="pop menu rk-menu" role="menu">
     ${state.update?.ready ? `<button class="rk-menu__item" data-do="relaunch" role="menuitem">${icon("refresh")}다시 켜서 새 버전으로</button><hr>` : ""}
     <button class="rk-menu__item" data-do="new" role="menuitem">${icon("plus")}새 탭${shortcut("Ctrl+T")}</button>
     <button class="rk-menu__item" data-do="window" role="menuitem">${icon("window")}새 창${shortcut("Ctrl+N")}</button>
@@ -566,7 +641,7 @@ function drawMenu() {
     <button class="rk-menu__item" data-do="keys" role="menuitem">${icon("keys")}단축키</button>
     ${state.isDefault ? "" : `<button class="rk-menu__item" data-do="default" role="menuitem">${icon("globe")}기본 브라우저로</button>`}
     ${versionLine(state.version, state.update)}
-  </div>`;
+  </div>`);
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   root.querySelectorAll("[data-do]").forEach((b) => b.addEventListener("click", () => {
     const d = b.dataset.do;
@@ -600,7 +675,7 @@ const SET = { sleep: ["rove:sleep", () => state.sleep], vertical: ["rove:vertica
 function drawSettings() {
   const el = document.activeElement, was = root.querySelector(".pop.settings")?.contains(el) && (Object.keys(SET).find((k) => el.hasAttribute(`data-${k}`)) || el.dataset.do) || (open.from === "search" && "engine");
   const sw = (key, ico, name, more = "") => `<div class="switchrow${ico ? "" : " site"}">${ico ? icon(ico) : ""}<span>${name}</span><button class="rk-switch" role="switch" data-${key} aria-checked="${!!SET[key][1]()}" aria-label="${name}"${more}></button></div>`;
-  root.innerHTML = `<div class="scrim"></div><div class="pop menu settings rk-menu" role="dialog" aria-label="설정">
+  paint(`<div class="scrim"></div><div class="pop menu settings rk-menu" role="dialog" aria-label="설정">
     <div class="rk-label">탭</div>
     ${sw("sleep", "moon", "안 쓰는 탭 재우기")}
     ${sw("vertical", "sidebar", "세로 탭")}
@@ -612,7 +687,7 @@ function drawSettings() {
     ${state.block?.ready ? sw("block", "shield", "광고·추적 막기") : ""}
     ${state.cookies ? sw("cookies", "user", "다른 사이트 쿠키 막기", state.cookies.later ? ' aria-describedby="cookies-later"' : "") : ""}
     ${state.cookies?.later ? `<div class="switchrow site" id="cookies-later"><span>Rove를 다시 켜면 바뀌어요</span></div>` : ""}
-  </div>`;
+  </div>`);
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   for (const [key, [channel, now]] of Object.entries(SET)) root.querySelector(`[data-${key}]`)?.addEventListener("click", () => (key === "block" ? rove.send(channel, !now(), false) : rove.send(channel, !now())));
   root.querySelector('[data-do="engine"]').addEventListener("click", () => rove.send("rove:overlay", { kind: "search" }));
@@ -627,14 +702,14 @@ function drawSearch() {
   const el = document.activeElement, was = root.querySelector(".pop.search")?.contains(el) && (el.dataset.pick ? `[data-pick="${el.dataset.pick}"]` : el.dataset.suggest ? `[data-suggest="${el.dataset.suggest}"]` : el.dataset.do ? `[data-do="${el.dataset.do}"]` : "");
   const pick = (key, k, name, on) => `<button class="rk-menu__item pick" role="radio" aria-checked="${on}" data-pick="${key}:${k}">${esc(name)}${on ? icon("check") : ""}</button>`;
   const group = (key, label, rows) => `<div class="rk-label" id="${key}-label">${label}</div><div role="radiogroup" aria-labelledby="${key}-label">${rows.join("")}</div>`;
-  root.innerHTML = `<div class="scrim"></div><div class="pop menu search rk-menu" role="dialog" aria-label="검색엔진">
+  paint(`<div class="scrim"></div><div class="pop menu search rk-menu" role="dialog" aria-label="검색엔진">
     <button class="rk-menu__item" data-do="back">${icon("back")}설정</button>
     <hr>
     ${group("engine", "일반 창", s.engines.map(([k, name]) => pick("engine", k, name, k === s.engine)))}
     ${group("privateEngine", "비공개 창", [pick("privateEngine", "", "일반 창과 같이", !s.privateEngine), ...s.engines.map(([k, name]) => pick("privateEngine", k, name, k === s.privateEngine))])}
     <div class="rk-label">주소창 추천</div>
     ${[["history", "방문 기록"], ["bookmark", "즐겨찾기"], ["tab", "열린 탭"]].map(([kind, name]) => `<div class="switchrow"><span>${name}</span><button class="rk-switch" role="switch" data-suggest="${kind}" aria-checked="${!s.off.includes(kind)}" aria-label="${name}"></button></div>`).join("")}
-  </div>`;
+  </div>`);
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   root.querySelector('[data-do="back"]').addEventListener("click", () => rove.send("rove:overlay", { kind: "settings", from: "search" }));
   root.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => { const [key, k] = b.dataset.pick.split(":"); rove.send("rove:engine", key, k); }));
@@ -653,9 +728,9 @@ const KEYS = [
     ["즐겨찾기", "Ctrl+Shift+O"], ["파일 열기", "Ctrl+O"], ["RobinPass", "Ctrl+Shift+L"], ["메뉴", "Alt+F"]]],
 ];
 function drawKeys() {
-  root.innerHTML = `<div class="scrim"></div><div class="pop menu keys rk-menu" role="dialog" aria-label="단축키" tabindex="-1">
+  paint(`<div class="scrim"></div><div class="pop menu keys rk-menu" role="dialog" aria-label="단축키" tabindex="-1">
     ${KEYS.map(([group, rows]) => `<div class="rk-label">${group}</div>${rows.map(([name, k]) => `<div class="keyrow"><span>${name}</span><kbd class="key">${k === "Ctrl+1" ? "Ctrl+1~8" : k}</kbd></div>`).join("")}`).join("")}
-  </div>`;
+  </div>`);
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   root.querySelector(".pop").focus();
 }
@@ -764,12 +839,12 @@ async function drawDrawer() {
     : panel === "downloads" ? `<footer><span class="where" title="${esc(state.downloadDir || "")}">받는 곳 <b>${esc((state.downloadDir || "").split(/[\\/]/).filter(Boolean).pop() || "")}</b></span><button class="rk-btn rk-btn--small" data-dir>바꾸기</button><label class="everytime">매번 묻기<button class="rk-switch" role="switch" data-ask-where aria-checked="${!!state.askWhere}" aria-label="받을 때마다 저장할 곳 묻기"></button></label>${list.some((d) => d.state !== "progressing") ? `<button class="rk-btn rk-btn--small" data-clear>목록 비우기</button>` : ""}</footer>`
     : panel === "extensions" ? `<footer>${extMsg ? `<span role="status">${esc(extMsg)}</span>` : ""}<button class="rk-btn rk-btn--small" data-ext-folder>폴더에서 불러오기</button><button class="rk-btn rk-btn--small" data-store>Chrome 웹 스토어</button></footer>`
     : panel === "bookmarks" ? `<footer>${importMsg ? `<span role="status">${esc(importMsg)}</span>` : ""}${importing ? `<button class="rk-btn rk-btn--small" data-import-done>돌아가기</button>` : `<button class="rk-btn rk-btn--small" data-import-ask>다른 브라우저에서 가져오기</button>`}</footer>` : "";
-  root.innerHTML = `<div class="scrim"></div><aside class="pop drawer" aria-label="${NAMES[panel]}">
+  paint(`<div class="scrim"></div><aside class="pop drawer" aria-label="${NAMES[panel]}">
     <header><div class="rk-tabs" role="tablist">${Object.keys(NAMES).map((k) => `<button class="rk-tab" role="tab" data-panel="${k}" aria-selected="${k === panel}"${TAB[k] !== NAMES[k] ? ` aria-label="${NAMES[k]}"` : ""}>${TAB[k]}</button>`).join("")}</div>
       <button class="btn" data-shut aria-label="닫기" title="닫기">${icon("close")}</button></header>
     ${panel === "history" || (panel === "bookmarks" && !importing) ? `<div class="search"><input class="rk-input" id="q" type="search" placeholder="${panel === "history" ? "기록" : "즐겨찾기"} 찾기" value="${esc(query)}" spellcheck="false"></div>` : ""}
     <div class="list">${body || `<div class="rk-empty">${icon(searched ? "search" : panel === "downloads" ? "download" : panel === "bookmarks" ? "star" : panel === "sites" ? "lock" : panel === "extensions" ? "spark" : "clock")}${empty}</div>`}</div>
-    ${foot}</aside>`;
+    ${foot}</aside>`);
   root.querySelectorAll("[data-p]").forEach((i) => { i.style.width = i.dataset.p + "%"; });
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   root.querySelector("[data-shut]").addEventListener("click", shut);
@@ -852,4 +927,4 @@ async function drawDrawer() {
   }));
 }
 
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") shut(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") shut(); }); // hand is false by now: at once

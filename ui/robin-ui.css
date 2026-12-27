@@ -1,13 +1,4 @@
-/* robin-ui.css — the V5 kit (docs/brand.md "V5: Recurrence"), for any project.
-   One file, no build, no script. Every class starts with rk-, every token with --rk-.
-
-   Two grammars:
-   - the MENU: what sits on a face. Three blue-black faces (side < page < card) parted by
-     1px lines, no glass and no blur; controls with 7px corners.
-   - the INDICATOR: what floats (a state chip, a toast, an alert, the header's pills). A
-     dark face with a soft shadow of its own and a short tick at the left in the colour of
-     what it says: plain, blue (on, at work), salmon (look), red (wrong). No green, no amber.
-
+/* robin-ui · Mercury. Keep the rk- namespace for standalone projects.
    Dark is the default. Put data-theme="light" on <html> (or any wrapper) for the light
    mirror, which keeps white faces and takes the grammar only.
 
@@ -17,73 +8,75 @@
 :root, [data-theme="dark"] {
   color-scheme: dark;
   /* faces */
-  --rk-side: #0a0e11;
-  --rk-page: #0e1012;
-  --rk-card: #0f1115;
-  --rk-line: #181a1d;
-  --rk-line-side: #17191b;
+  --rk-primary: linear-gradient(0deg,#ffffff40,#ffffffbf), linear-gradient(92deg,var(--rk-accent),#d9d9d900 99.53%),#fff;
+  --rk-primary-text: #0c0c0d;
+  --rk-side: #000000;
+  --rk-page: #0e0e10;
+  --rk-card: #18181b;
+  --rk-line: #ffffff14;
+  --rk-line-side: #ffffff14;
   /* controls */
-  --rk-control: #14151c;
-  --rk-control-line: #26272d;
-  --rk-control-hover: #1b1d25;
-  --rk-control-line-hover: #32343b;
-  --rk-control-press: #20222b;
-  --rk-chosen: #222629;
-  --rk-hover: #15181b;
-  --rk-track: #1c1e24;
+  --rk-control: #222226;
+  --rk-control-line: #ffffff14;
+  --rk-control-hover: #303036;
+  --rk-control-line-hover: #ffffff33;
+  --rk-control-press: #18181b;
+  --rk-chosen: #222226;
+  --rk-hover: #222226;
+  --rk-track: #222226;
   /* words */
-  --rk-head: #f0f0f0;
-  --rk-text: #e6e7e9;
-  --rk-soft: #8a8e94;
-  --rk-faint: #7d8187;
-  /* the one blue: links, switches, sliders, the chosen icon. Under white words it is a step deeper. */
-  --rk-accent: #4b7dfe;
-  --rk-accent-fill: #3d6af0;
-  --rk-accent-fill-hover: #4b7dfe;
-  --rk-accent-fill-press: #3562e0;
-  --rk-accent-soft: rgb(75 125 254 / 14%);
-  --rk-ring: #4b7dfe;
+  --rk-head: #f5f5f7;
+  --rk-text: #f5f5f7;
+  --rk-soft: #f5f5f7a3;
+  --rk-faint: #f5f5f7a3;
+  /* the accent: links, switches, sliders, the chosen icon. Under white words it is a step deeper. */
+  --rk-accent: #a595f7;
+  --rk-accent-fill: #4848c0;
+  --rk-accent-fill-hover: #373098;
+  --rk-accent-fill-press: #373098;
+  --rk-accent-soft: rgb(165 149 247 / 14%);
+  --rk-ring: #8b78f8;
   /* what an indicator says */
-  --rk-plain: #98a4b8;
+  --rk-plain: #cdc0fb;
   --rk-note: #c27463;
-  --rk-alarm: #d52236;
-  --rk-alarm-text: #e5475a;
+  --rk-alarm: #c02440;
+  --rk-alarm-text: #ff5a6a;
   --rk-alarm-soft: rgb(213 34 54 / 12%);
   /* parts */
-  --rk-switch-off: #030913;
+  --rk-switch-off: #000000;
   --rk-switch-knob: #798895;
   --rk-knob: #ffffff;
-  --rk-hud: #08090b;
-  --rk-hud-line: #1c1e22;
+  --rk-hud: #18181b;
+  --rk-hud-line: #ffffff14;
   --rk-hud-shadow: 0 0 14px rgb(0 0 0 / 60%);
-  --rk-chip-line: #25282d;
+  --rk-chip-line: #ffffff14;
   --rk-chip-face: rgb(255 255 255 / 5%);
   --rk-window-shadow: 0 0 0 1px #17191b, 0 18px 60px rgb(0 0 0 / 55%);
   --rk-backdrop: rgb(0 0 0 / 55%);
-  --rk-tile: #14151c;
-  --rk-mark: #060a14;
-  --rk-scroll: #33363c;
+  --rk-tile: #18181b;
+  --rk-mark: #000000;
+  --rk-scroll: #f5f5f7a3;
   /* corners */
-  --rk-r-chip: 6px;
-  --rk-r: 7px;
-  --rk-r-toast: 10px;
-  --rk-r-card: 12px;
-  --rk-r-win: 14px;
+  --rk-r-chip: 8px;
+  --rk-r: 14px;
+  --rk-r-toast: 18px;
+  --rk-r-card: 24px;
+  --rk-r-win: 32px;
   /* space: the measured rhythm (docs/brand.md "간격") */
   --rk-gap-xs: 6px;
   --rk-inset: 9px;
-  --rk-gap: 10px;
+  --rk-gap: 8px;
   --rk-gap-col: 13px;
   --rk-pad: 16px 18px;
   /* type steps: 11 12 13 14 15 16 19 22 28 (9.5 only under the brand name) */
-  /* type: Pretendard, kept heavy (450 body, 550 strong, 650 heads) */
-  --rk-font: 'Pretendard Variable', Pretendard, -apple-system, 'Segoe UI', 'Malgun Gothic', sans-serif;
+  /* type: Pretendard, kept heavy (500 body, 550 strong, 650 heads) */
+  --rk-font: "Onest Variable","Pretendard Variable",Pretendard,"Malgun Gothic",sans-serif;
   --rk-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, ui-monospace, 'Malgun Gothic', monospace;
-  --rk-w: 450;
+  --rk-w: 500;
   --rk-w-strong: 550;
   --rk-w-head: 650;
   /* motion */
-  --rk-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --rk-ease: cubic-bezier(.23,1,.32,1);
   --rk-t-fast: 150ms;
   --rk-t: 200ms;
   --rk-t-slow: 240ms;
@@ -92,6 +85,8 @@
 /* The light mirror: white faces stay; the side column a step under the page, the grammar the same. */
 [data-theme="light"] {
   color-scheme: light;
+  --rk-primary: #4848c0;
+  --rk-primary-text: #ffffff;
   --rk-side: #f4f5f7;
   --rk-page: #ffffff;
   --rk-card: #f8f8f9;
@@ -109,12 +104,12 @@
   --rk-text: #1a1a1a;
   --rk-soft: #616161;
   --rk-faint: #6b6b6b;
-  --rk-accent: #3566e8;
-  --rk-accent-fill: #3566e8;
-  --rk-accent-fill-hover: #2f5cd6;
-  --rk-accent-fill-press: #2a52c0;
-  --rk-accent-soft: rgb(53 102 232 / 12%);
-  --rk-ring: #3566e8;
+  --rk-accent: #4848c0;
+  --rk-accent-fill: #4848c0;
+  --rk-accent-fill-hover: #373098;
+  --rk-accent-fill-press: #373098;
+  --rk-accent-soft: rgb(72 72 192 / 12%);
+  --rk-ring: #4848c0;
   --rk-plain: #6b7480;
   --rk-note: #a4523f;
   --rk-alarm: #c0263a;
@@ -143,7 +138,7 @@
   scrollbar-color: var(--rk-scroll) transparent;
 }
 .rk *, .rk *::before, .rk *::after { box-sizing: border-box; }
-.rk ::selection { background: rgb(75 125 254 / 28%); }
+.rk ::selection { background: rgb(165 149 247 / 28%); }
 .rk :focus-visible { outline: 2px solid var(--rk-ring); outline-offset: 2px; }
 /* a bare link is the blue; a link that is a part (a row, a button) keeps the part's colour */
 /* a bare link only, and at the weight of one class, so any part's own link rule wins */
@@ -164,7 +159,7 @@
 
 /* the brand: a 30px mark (white letter, a blue light behind it), the name 16, a faint line under */
 .rk-brand { display: flex; align-items: center; gap: var(--rk-gap); height: 60px; padding: 0 6px; }
-.rk-mark { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: var(--rk-r); background: var(--rk-mark); color: #fff; font-size: 15px; font-weight: 900; letter-spacing: -0.02em; text-shadow: 0 0 10px rgb(75 125 254 / 90%); }
+.rk-mark { display: grid; place-items: center; flex: none; width: 30px; height: 30px; border-radius: var(--rk-r); background: var(--rk-mark); color: #fff; font-size: 15px; font-weight: 900; letter-spacing: -0.02em; text-shadow: 0 0 10px rgb(165 149 247 / 90%); }
 .rk-brand b { display: block; font-size: 16px; font-weight: var(--rk-w-head); line-height: 19px; color: var(--rk-head); }
 .rk-brand small { display: block; font-size: 9.5px; line-height: 12px; color: var(--rk-faint); }
 
@@ -219,10 +214,11 @@ a.rk-row:hover, button.rk-row:hover { color: var(--rk-head); }
 .rk-btn:active { background: var(--rk-control-press); transform: scale(0.98); }
 .rk-btn:disabled, .rk-btn[aria-disabled="true"] { opacity: 0.45; cursor: not-allowed; transform: none; }
 /* the one filled button of a screen: its main action */
-.rk-btn--primary, .rk-btn--primary:hover, .rk-btn--primary:active { box-shadow: none; color: #fff; }
-.rk-btn--primary { background: var(--rk-accent-fill); }
-.rk-btn--primary:hover { background: var(--rk-accent-fill-hover); }
-.rk-btn--primary:active { background: var(--rk-accent-fill-press); }
+.rk-btn--primary, .rk-btn--primary:hover, .rk-btn--primary:active {
+  background: var(--rk-primary); color: var(--rk-primary-text); box-shadow: none;
+}
+.rk-btn--primary:hover { filter: brightness(1.05); }
+.rk-btn--primary:active { filter: brightness(.95); }
 /* what cannot be undone: a red line and red words. Filled red is for the one button of a confirm. */
 .rk-btn--danger, .rk-btn--danger:hover { background: none; box-shadow: inset 0 0 0 1px var(--rk-alarm); color: var(--rk-alarm-text); }
 .rk-btn--danger:hover { background: var(--rk-alarm-soft); }
@@ -355,7 +351,7 @@ a.rk-row:hover, button.rk-row:hover { color: var(--rk-head); }
 .rk-watermark { display: inline-flex; align-items: center; gap: 16px; height: 48px; padding: 0 9px 0 18px; border-radius: 24px; background: var(--rk-hud); box-shadow: 0 0 0 1px var(--rk-hud-line), var(--rk-hud-shadow); color: var(--rk-head); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .rk-watermark > span { display: inline-flex; align-items: center; gap: 6px; }
 .rk-watermark .rk-ico { width: 14px; height: 14px; color: var(--rk-accent); }
-.rk-watermark__mark { font-size: 15px; font-weight: 900; text-shadow: 0 0 10px rgb(75 125 254 / 90%); }
+.rk-watermark__mark { font-size: 15px; font-weight: 900; text-shadow: 0 0 10px rgb(165 149 247 / 90%); }
 .rk-round { display: grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%; background: rgb(0 0 0 / 55%); color: var(--rk-soft); cursor: pointer; }
 [data-theme="light"] .rk-round { background: var(--rk-control); }
 .rk-round .rk-ico { width: 12px; height: 12px; color: currentColor; }
@@ -403,7 +399,7 @@ a.rk-row:hover, button.rk-row:hover { color: var(--rk-head); }
 }
 
 /* =====================================================================
-   V5.1: THE FEEL (docs/brand.md "V5.1", 2026-11-26)
+   Motion (docs/brand.md "V5.1", 2026-11-26)
    The faces, colours and corners above stay. What changes is how a part answers a hand:
    - light is height: a floating face has a 1px light along its top edge inside, a card's
      top line is a shade brighter than its sides (no new colour);
@@ -422,18 +418,18 @@ a.rk-row:hover, button.rk-row:hover { color: var(--rk-head); }
   --rk-t-in: 90ms;
   --rk-t-out: 160ms;
   --rk-lift: rgb(255 255 255 / 5%);
-  --rk-card-top: #212428;
-  --rk-glow: rgb(75 125 254 / 45%);
-  --rk-glow-strong: rgb(75 125 254 / 70%);
-  --rk-glow-icon: rgb(75 125 254 / 80%);
+  --rk-card-top: #ffffff14;
+  --rk-glow: rgb(165 149 247 / 45%);
+  --rk-glow-strong: rgb(165 149 247 / 70%);
+  --rk-glow-icon: rgb(165 149 247 / 80%);
   --rk-glow-tick: 8px;
 }
 [data-theme="light"] {
   --rk-lift: rgb(255 255 255 / 80%);
   --rk-card-top: #e3e6eb;
-  --rk-glow: rgb(53 102 232 / 24%);
-  --rk-glow-strong: rgb(53 102 232 / 38%);
-  --rk-glow-icon: rgb(53 102 232 / 35%);
+  --rk-glow: rgb(72 72 192 / 24%);
+  --rk-glow-strong: rgb(72 72 192 / 38%);
+  --rk-glow-icon: rgb(72 72 192 / 35%);
   --rk-glow-tick: 5px;
 }
 

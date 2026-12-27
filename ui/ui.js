@@ -7,6 +7,23 @@ let editing = false; // the address bar is being typed in: state does not overwr
 let sel = 0; // the chosen suggestion
 let suggestShown = false;
 
+// ---- motion: what moved, came or changed goes there from where it was (Web Animations: nothing
+// is left on the elements afterwards). What a key asked for does not slide; reduced motion: none.
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const EASE = "cubic-bezier(.23, 1, .32, 1)";
+let handAt = -1e4; // the last press of the pointer up here
+addEventListener("pointerdown", () => { handAt = performance.now(); }, true);
+const byHand = () => performance.now() - handAt < 600;
+const play = (el, frames, duration, id = "") => { if (el && !calm.matches) el.animate(frames, { duration, easing: EASE, id }); };
+// a button's mark, drawn only when it is another one; the new one turns in
+function mark(btn, name) {
+  if (btn.dataset.mark === name) return;
+  const first = !btn.dataset.mark;
+  btn.dataset.mark = name;
+  btn.innerHTML = icon(name);
+  if (!first) play(btn.firstElementChild, [{ opacity: 0, transform: "rotate(-60deg) scale(.7)" }, { opacity: 1, transform: "none" }], 180);
+}
+
 // ---- tabs ----------------------------------------------------------------------
 const tabsEl = $("tabs");
 function tabEl(t) {
@@ -16,7 +33,7 @@ function tabEl(t) {
     el.className = "tab";
     el.dataset.id = t.id;
     el.setAttribute("role", "tab");
-    el.innerHTML = `<span class="ic"></span><span class="t"></span><button class="btn snd" type="button" tabindex="-1" hidden></button><button class="btn x" type="button" aria-label="탭 닫기" tabindex="-1">${icon("close")}</button><i class="gl"></i>`;
+    el.innerHTML = `<i class="face"></i><span class="ic"></span><span class="t"></span><button class="btn snd" type="button" tabindex="-1" hidden></button><button class="btn x" type="button" aria-label="탭 닫기" tabindex="-1">${icon("close")}</button><i class="gl"></i>`;
     el.addEventListener("mousedown", (e) => {
       if (e.button === 1) { e.preventDefault(); rove.send("rove:close", t.id); return; }
       if (e.button === 0 && !e.target.closest(".x, .snd")) { rove.send("rove:select", t.id); dragFrom(el, e); }
@@ -46,6 +63,7 @@ function tabEl(t) {
   // a stopped page shows on its tab, as Chrome's sad tab, so it is seen before it is chosen
   const want = t.crashed ? "alarm" : t.loading ? "spin" : t.favicon ? "img:" + t.favicon : "globe";
   if (ic.dataset.k !== want) {
+    const loaded = ic.dataset.k === "spin";
     ic.dataset.k = want;
     if (t.crashed) ic.innerHTML = icon("alarm");
     else if (t.loading) ic.innerHTML = '<span class="spin"></span>';
@@ -57,6 +75,7 @@ function tabEl(t) {
       img.onerror = () => { ic.dataset.k = "globe"; ic.innerHTML = icon("globe"); };
       ic.append(img);
     } else ic.innerHTML = icon("globe");
+    if (loaded) play(ic.firstElementChild, [{ opacity: 0, transform: "scale(.6)" }, { opacity: 1, transform: "none" }], 200);
   }
   el.querySelector(".t").textContent = t.title || readable(t.url || "");
   const g = (state.groups || []).find((x) => x.id === t.group);
@@ -101,19 +120,35 @@ rove.on("rove:edit-group", (id) => editGroup(id));
 // dragging a tab along the strip (down it, when the tabs are at the left):
 // past the middle of another, it takes that place. A folded group's tabs are
 // where its label is.
-let dragging = null; // { id, p, on, was (the tab in front when it was pressed), side }
+let dragging = null; // { id, p, on, was (the tab in front when it was pressed), side, grab (the pointer from the tab's start), now }
+// where a tab or label sits in the strip, whatever is moving over it just now
+const start = (el) => { const r = tabsEl.getBoundingClientRect(); return state.vertical ? r.top + el.offsetTop - tabsEl.scrollTop : r.left + el.offsetLeft - tabsEl.scrollLeft; };
+const long = (el) => (state.vertical ? el.offsetHeight : el.offsetWidth);
+// the tab held stays under the pointer, inside the strip; the others make room (glide)
+function follow() {
+  const me = tabsEl.querySelector(`.tab[data-id="${dragging.id}"]`);
+  if (!me) return;
+  const from = state.vertical ? tabsEl.getBoundingClientRect().top : tabsEl.getBoundingClientRect().left;
+  const room = Math.max(0, long(tabsEl) - long(me));
+  const by = Math.round(Math.max(from, Math.min(from + room, dragging.now - dragging.grab)) - start(me));
+  me.style.translate = state.vertical ? `0 ${by}px` : `${by}px 0`;
+}
 function dragFrom(el, e) {
   const v = !!state.vertical;
   const at = (ev) => (v ? ev.clientY : ev.clientX);
-  const mid = (x) => { const r = x.getBoundingClientRect(); return v ? r.top + r.height / 2 : r.left + r.width / 2; };
-  dragging = { id: Number(el.dataset.id), p: at(e), on: false, was: state.active };
+  const mid = (x) => start(x) + long(x) / 2;
+  const off = parseFloat(getComputedStyle(el).translate.split(" ")[v ? 1 : 0]) || 0; // still on its way: held where it is seen
+  dragging = { id: Number(el.dataset.id), p: at(e), on: false, was: state.active, grab: at(e) - start(el) - off, now: at(e) };
   const move = (ev) => {
     if (!dragging) return;
     if (!dragging.on && Math.abs(at(ev) - dragging.p) < 5) return;
+    if (!dragging.on) for (const a of tabsEl.querySelector(`.tab[data-id="${dragging.id}"]`)?.getAnimations() || []) if (a.id === "glide") a.cancel();
     dragging.on = true;
+    dragging.now = at(ev);
     const me = tabsEl.querySelector(`.tab[data-id="${dragging.id}"]`);
     if (!me) return;
     me.classList.add("dragging");
+    follow();
     const others = state.tabs.filter((t) => t.id !== dragging.id).map((t) => {
       const te = tabsEl.querySelector(`.tab[data-id="${t.id}"]`);
       const ref = te && !te.classList.contains("folded") ? te : tabsEl.querySelector(`.grp[data-g="${t.group}"]`) || te;
@@ -126,7 +161,9 @@ function dragFrom(el, e) {
     if (to !== state.tabs.findIndex((t) => t.id === dragging.id)) rove.send("rove:move", dragging.id, to);
   };
   const up = (ev) => {
-    tabsEl.querySelector(".dragging")?.classList.remove("dragging");
+    const me = tabsEl.querySelector(".dragging");
+    me?.classList.remove("dragging");
+    if (me?.style.translate) { const from = me.style.translate; me.style.translate = ""; play(me, [{ translate: from }, { translate: "0 0" }], 200, "glide"); }
     const d = dragging;
     dragging = null;
     if (d?.side) rove.send("rove:overlay", null);
@@ -164,8 +201,50 @@ function showChosen() {
   const r = sel.getBoundingClientRect(), s = tabsEl.getBoundingClientRect();
   tabsEl.scrollLeft += r.left < s.left ? r.left - s.left : r.right > s.right ? r.right - s.right : 0;
 }
+// the strip before and after a change: a tab that moved glides, a new one comes in, the current
+// tab's face travels from the tab before it. Read first, write after: one layout each.
+const keyOf = (el) => (el.dataset.id ? "t" + el.dataset.id : el.dataset.g ? "g" + el.dataset.g : el.id);
+const strip = () => [...tabsEl.children, $("new"), $("sideNew")].filter((el) => el.offsetParent);
+let shape = null; // the order, folds and current tab last drawn
+function stood() {
+  const was = new Map(strip().map((el) => [keyOf(el), el.getBoundingClientRect()]));
+  const face = tabsEl.querySelector('.tab[aria-selected="true"] > .face');
+  was.face = face?.offsetParent && face.getBoundingClientRect();
+  for (const el of strip()) for (const a of el.getAnimations({ subtree: true })) if (a.id === "glide") a.cancel();
+  return was;
+}
+function glide(was) {
+  const v = !!state.vertical;
+  const now = strip().map((el) => [el, was.get(keyOf(el)), el.getBoundingClientRect()]);
+  for (const [el, from, to] of now) {
+    const held = dragging?.on && Number(el.dataset.id) === dragging.id;
+    const dx = from ? from.left - to.left : 0, dy = from ? from.top - to.top : 0;
+    if (held) continue;
+    if (!from) {
+      const near = v ? "0 -8px" : "-10px 0";
+      for (const part of el.classList.contains("tab") ? el.querySelectorAll(":scope > :not(.face)") : [el]) play(part, [{ opacity: 0, translate: near }, { opacity: 1, translate: "0 0" }], 220, "glide");
+    } else if (dx || dy) play(el, [{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], 220, "glide");
+    // its × is where it will be from the start: the next press in the same place closes the next tab
+    if (from && (dx || dy)) play(el.querySelector(".x"), [{ translate: `${-dx}px ${-dy}px` }, { translate: "0 0" }], 220, "glide");
+    const face = el.getAttribute("aria-selected") === "true" && el.querySelector(".face");
+    if (!face) continue;
+    // its own way on top of its tab's: the two add up to a straight line from the old place
+    const same = was.active === el.dataset.id;
+    if (was.face && (same || byHand())) {
+      const fx = was.face.left - to.left - dx, fy = was.face.top - to.top - dy;
+      if (fx || fy || was.face.width !== to.width) play(face, [{ translate: `${fx}px ${fy}px`, width: `${was.face.width}px`, height: `${was.face.height}px` }, { translate: "0 0", width: `${to.width}px`, height: `${to.height}px` }], 240, "glide");
+    } else if (!from) play(face, [{ opacity: 0, scale: ".92" }, { opacity: 1, scale: "1" }], 200, "glide");
+  }
+}
 function drawTabs() {
   const v = !!state.vertical;
+  const next = JSON.stringify([v, !!state.narrow, state.active, state.tabs.map((t) => [t.id, !!t.pinned, t.group]), (state.groups || []).map((g) => [g.id, !!g.collapsed, g.name])]);
+  const list = `${v}${!!state.narrow}`;
+  // not the first time, nor when the whole list goes to the other side
+  const was = shape && shape !== next && tabsEl.dataset.list === list && !calm.matches ? stood() : null;
+  if (was) was.active = tabsEl.querySelector('.tab[aria-selected="true"]')?.dataset.id;
+  shape = next;
+  tabsEl.dataset.list = list;
   // a private window says so, at the left of the top row
   const priv = $("priv");
   priv.hidden = !state.private;
@@ -199,6 +278,12 @@ function drawTabs() {
   });
   els.forEach((el, i) => { if (tabsEl.children[i] !== el) tabsEl.insertBefore(el, tabsEl.children[i] || null); });
   while (tabsEl.children.length > els.length) tabsEl.lastChild.remove();
+  if (dragging?.on) follow();
+  if (was) {
+    // scrolled first: the way there is measured after it (and not again on the way: below)
+    if (state.active !== shownActive) { showChosen(); shownActive = state.active; }
+    glide(was);
+  }
   if (editWanted) editGroup(editWanted);
   requestAnimationFrame(() => {
     const first = els.find((el) => el.classList.contains("tab") && !el.classList.contains("pinned") && !el.classList.contains("folded"));
@@ -303,6 +388,7 @@ function paintShown() {
 // the icon before the address: the page's lock or globe; once something else is typed, what Enter
 // will do (as Chrome, Brave) — a lock beside typed words read as if they were a safe site
 let leadIcon = "";
+let starAt = ""; // the tab and page the star was last drawn for: it pops when that page is kept, not when another tab is chosen
 function drawLead() {
   const u = state.tabs.find((x) => x.id === state.active)?.url || "";
   const typed = editing && url.value !== shown(u);
@@ -319,13 +405,16 @@ function drawTools() {
   $("back").disabled = !state.canBack;
   $("forward").disabled = !state.canForward;
   const loading = !!t?.loading;
-  $("reload").innerHTML = icon(loading ? "close" : "refresh");
+  mark($("reload"), loading ? "close" : "refresh");
   $("reload").setAttribute("aria-label", loading ? "멈추기" : "새로 고침");
   $("reload").title = loading ? "멈추기" : "새로 고침";
   if (document.activeElement !== url) editing = false;
   if (!editing) url.value = shown(t?.url);
   paintShown();
   drawLead();
+  const at = `${state.active} ${t?.url}`;
+  if (state.starred && starAt === at && !$("star").classList.contains("on")) play($("star").firstElementChild, [{ transform: "scale(.5)" }, { transform: "scale(1.2)", offset: .45 }, { transform: "none" }], 360);
+  starAt = at;
   $("star").classList.toggle("on", !!state.starred);
   $("star").setAttribute("aria-pressed", String(!!state.starred));
   $("star").hidden = !/^https?:/.test(t?.url || "");
@@ -479,7 +568,7 @@ $("reload").addEventListener("click", (e) => {
 $("home").addEventListener("click", () => rove.send("rove:home"));
 $("star").addEventListener("click", () => rove.send("rove:star"));
 // keyed: opened from the keyboard (Enter or Space on the button: a click with no detail, or the
-// shortcut), the overlay is there at once (docs/brand.md V5.1)
+// shortcut), the overlay is there at once
 const keyed = (e) => e === true || e?.detail === 0;
 function openPass(e) { const r = $("pass").getBoundingClientRect(); rove.send("rove:overlay", { kind: "pass", keyed: keyed(e), x: Math.round(r.right), y: Math.round(r.bottom + 6) }); }
 $("pass").addEventListener("click", openPass);

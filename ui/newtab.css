@@ -1,28 +1,30 @@
-/* Rove's new tab: the search field, the sites gone to most, the links config.cjs gives (V5.1) */
+/* Rove's new tab: the search field, the sites gone to most, the links config.cjs gives (Mercury) */
 html, body { height: 100%; }
-body.newtab { margin: 0; background: var(--rk-page); color: var(--rk-text); font: var(--rk-w) 14px/1.5 var(--rk-font); display: flex; flex-direction: column; }
+body.newtab { margin: 0; letter-spacing: -.01em; background: var(--rk-side); color: var(--rk-text); font: var(--rk-w) 14px/1.5 var(--rk-font); display: flex; flex-direction: column; }
 main { flex: 1; width: min(600px, 100% - 48px); margin: 0 auto; padding-top: 18vh; box-sizing: border-box; }
 
 /* (.rk: over the kit's .rk h1 margin) what this is, as Brave's and Chrome's own mark over their field: the tab strip's R, larger */
-.rk .brand { display: flex; align-items: center; justify-content: center; gap: 12px; margin: 0 0 26px; color: var(--rk-head); font-size: 24px; font-weight: 800; letter-spacing: -0.02em; line-height: 1; }
-.brand .rk-mark { width: 40px; height: 40px; font-size: 20px; }
+.rk .brand { margin: 0 0 28px; line-height: 0; text-align: center; }
+.brand img { height: 44px; }
 
 #find { position: relative; }
-#find .ic { position: absolute; left: 15px; top: 50%; width: 17px; height: 17px; margin-top: -8.5px; color: var(--rk-faint); pointer-events: none; }
-#q { min-height: 46px; padding-left: 42px; font-size: 15px; border-radius: var(--rk-r-card); }
+#find .ic { position: absolute; left: 18px; top: 50%; width: 17px; height: 17px; margin-top: -8.5px; color: var(--rk-faint); pointer-events: none; }
+#q { min-height: 48px; padding: 0 20px 0 46px; font-size: 15px; border-radius: 99px; background: var(--rk-card); }
+#q:focus-visible { background: var(--rk-control); }
 #q::-webkit-search-cancel-button { display: none; }
 
 /* up to eight, four to a row */
 #sites { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 28px; }
 #sites .site { position: relative; min-width: 0; }
 #sites a { display: grid; justify-items: center; gap: 8px; padding: 12px 6px 10px; border-radius: var(--rk-r); color: var(--rk-soft); text-decoration: none; font-size: 12px; min-width: 0; transition: background var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
-#sites a:hover { background: var(--rk-hover); color: var(--rk-text); }
+#sites a:hover .tile { background: var(--rk-control-hover); }
+#sites a:hover { background: var(--rk-card); color: var(--rk-text); }
 #sites a:focus-visible { outline: 0; box-shadow: inset 0 0 0 1px var(--rk-ring); }
-#sites .tile { display: grid; place-items: center; width: 44px; height: 44px; border-radius: var(--rk-r-card); background: var(--rk-tile); box-shadow: inset 0 0 0 1px var(--rk-control-line); }
+#sites .tile { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 16px; background: var(--rk-tile); transition: background var(--rk-t-fast) ease-out; }
 #sites .tile img, #sites .tile svg { width: 20px; height: 20px; }
 #sites .tile svg { color: var(--rk-faint); }
 /* the ×: there on hover and on the keyboard, as Chrome's tile menu */
-#sites [data-hide] { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 5px; background: none; color: var(--rk-faint); cursor: pointer; opacity: 0; transition: opacity var(--rk-t-fast) ease-out, background var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
+#sites [data-hide] { position: absolute; top: 4px; right: 4px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 99px; background: none; color: var(--rk-faint); cursor: pointer; opacity: 0; transition: opacity var(--rk-t-fast) ease-out, background var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
 #sites .site:hover [data-hide], #sites [data-hide]:focus-visible { opacity: 1; }
 #sites [data-hide]:hover { background: var(--rk-control-hover); color: var(--rk-head); }
 #sites [data-hide]:focus-visible { outline: 0; box-shadow: inset 0 0 0 1px var(--rk-ring); }
@@ -35,16 +37,22 @@ main { flex: 1; width: min(600px, 100% - 48px); margin: 0 auto; padding-top: 18v
 #sites span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* a private window's: what it keeps and what it does not (Brave and Chrome say it there too) */
-.private { margin-top: 28px; padding: 14px 16px; border-radius: var(--rk-r-card); box-shadow: inset 0 0 0 1px var(--rk-control-line); color: var(--rk-soft); font-size: 13px; }
+.private { margin-top: 28px; padding: 18px 20px; border-radius: var(--rk-r-card); background: var(--rk-card); color: var(--rk-soft); font-size: 13px; }
 .private h2 { display: flex; align-items: center; gap: 7px; margin: 0 0 6px; color: var(--rk-text); font-size: 14px; font-weight: var(--rk-w-strong); }
 .private h2 svg { width: 15px; height: 15px; color: var(--rk-soft); }
 .private p { margin: 0; }
 .private p + p { margin-top: 4px; }
 
 .links { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px; padding: 0 16px 22px; }
-.links a { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: var(--rk-r); color: var(--rk-faint); text-decoration: none; font-size: 13px; transition: background var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
+.links a { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 99px; color: var(--rk-faint); text-decoration: none; font-size: 13px; transition: background var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
 .links a:hover { background: var(--rk-hover); color: var(--rk-text); }
 .links a:focus-visible { outline: 0; box-shadow: inset 0 0 0 1px var(--rk-ring); }
 .links svg { width: 15px; height: 15px; }
 
-@media (prefers-reduced-motion: reduce) { #sites a, #sites [data-hide], .links a { transition: none; } }
+/* the tiles come a moment after the page (newtab.js asks for them) */
+#sites .site { animation: site-in 120ms ease-out; }
+@keyframes site-in { from { opacity: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  #sites .site { animation: none; }
+  #sites a, #sites [data-hide], .links a { transition: none; } }

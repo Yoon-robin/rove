@@ -1,5 +1,5 @@
-// electron tools/icon.cjs: draws rove.ico (16 to 256) from the kit's mark
-// (a deep square, a white R, a blue light behind it), with Pretendard 900.
+// electron tools/icon.cjs: draws rove.ico (16 to 256) and rove-256.png
+// (ui/mark.svg: the Robin logo's r of feathers) on a black tile.
 const { app, BrowserWindow } = require("electron");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");

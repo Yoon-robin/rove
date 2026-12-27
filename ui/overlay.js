@@ -57,7 +57,9 @@ function paint(html) {
     if (before && before !== b.getAttribute("aria-checked")) b.classList.add("turned");
   }
   if (next) {
-    if (was.h !== box.offsetHeight) go(box, [{ height: `${was.h}px`, overflow: "hidden" }, { height: `${box.offsetHeight}px`, overflow: "hidden" }], 240);
+    // no bar on the way, but in a box that scrolls: hidden, the wheel would do nothing till it is there
+    const over = box.scrollHeight > box.clientHeight ? {} : { overflow: "hidden" };
+    if (was.h !== box.offsetHeight) go(box, [{ height: `${was.h}px`, ...over }, { height: `${box.offsetHeight}px`, ...over }], 240);
     const side = MENUS.indexOf(open.kind) > MENUS.indexOf(was.kind) ? 14 : -14;
     for (const el of box.children) go(el, [{ opacity: 0, translate: `${side}px 0` }, { opacity: 1, translate: "0 0" }]);
   }

@@ -35,12 +35,12 @@ function tabEl(t) {
     el.setAttribute("role", "tab");
     el.innerHTML = `<i class="face"></i><span class="ic"></span><span class="t"></span><button class="btn snd" type="button" tabindex="-1" hidden></button><button class="btn x" type="button" aria-label="탭 닫기" tabindex="-1">${icon("close")}</button><i class="gl"></i>`;
     el.addEventListener("mousedown", (e) => {
-      if (e.button === 1) { e.preventDefault(); rove.send("rove:close", t.id); return; }
+      if (e.button === 1) { e.preventDefault(); keepWidths(el); rove.send("rove:close", t.id); return; }
       if (e.button === 0 && !e.target.closest(".x, .snd")) { rove.send("rove:select", t.id); dragFrom(el, e); }
     });
     // after the press (not on it: a drag from the strip keeps going), the keys go to the tab chosen
     el.addEventListener("click", (e) => { if (e.button === 0 && !e.target.closest(".x, .snd")) rove.send("rove:focus-tab"); });
-    el.querySelector(".x").addEventListener("click", (e) => { e.stopPropagation(); rove.send("rove:close", t.id); });
+    el.querySelector(".x").addEventListener("click", (e) => { e.stopPropagation(); if (e.pointerType === "mouse") keepWidths(el); rove.send("rove:close", t.id); });
     el.addEventListener("contextmenu", (e) => { e.preventDefault(); rove.send("rove:tab-menu", Number(el.dataset.id)); });
     el.querySelector(".snd").addEventListener("click", (e) => { e.stopPropagation(); rove.send("rove:mute", Number(el.dataset.id)); });
   }
@@ -229,6 +229,7 @@ function glide(was) {
     if (from && under && (dx || dy)) play(el.querySelector(".x"), [{ translate: `${-dx}px ${-dy}px` }, { translate: "0 0" }], 220, "glide");
     const face = el.getAttribute("aria-selected") === "true" && el.querySelector(".face");
     if (!face) continue;
+    if (from && !under && from.width !== to.width) play(el.querySelector(".x"), [{ translate: `${from.width - to.width}px 0` }, { translate: "0 0" }], 240, "glide"); // with its face's edge
     // its own way on top of its tab's: the two add up to a straight line from the old place
     const same = was.active === el.dataset.id;
     if (was.face && (same || byHand())) {
@@ -237,6 +238,36 @@ function glide(was) {
     } else if (!from) play(face, [{ opacity: 0, scale: ".92" }, { opacity: 1, scale: "1" }], 200, "glide");
   }
 }
+// Closed with the mouse, the tabs keep their width till it leaves the strip (Chrome's way): the next
+// one's × comes to where the pointer is. After the last one the rest widen up to it instead.
+let kept = null; // { width, count, last: the last tab's id while it is being closed, end: where it ended }
+let letGo = 0;
+const loose = () => [...tabsEl.querySelectorAll(".tab:not(.pinned, .folded)")]; // the tabs that share the room
+const endOf = (el) => el.offsetLeft + el.offsetWidth - tabsEl.scrollLeft;
+function keepWidths(el) {
+  if (state.vertical || el.classList.contains("pinned")) return;
+  const all = loose();
+  kept = { width: el.getBoundingClientRect().width, count: all.length, last: all.at(-1) === el ? Number(el.dataset.id) : null, end: endOf(el) };
+}
+function setWidths() {
+  const all = kept ? loose() : [];
+  if (kept && (state.vertical || all.length > kept.count)) kept = null; // one more (new, or out of a fold): they share again
+  const put = () => tabsEl.style.setProperty("--kept", `${kept.width}px`);
+  tabsEl.classList.toggle("kept", !!kept);
+  if (!kept) return;
+  put();
+  kept.count = all.length;
+  if (!kept.last || state.tabs.some((t) => t.id === kept.last)) return;
+  kept.last = null;
+  if (!all.length) return;
+  kept.width = Math.min(220, kept.width + (kept.end - endOf(all.at(-1))) / all.length);
+  put();
+}
+function shareWidths() { if (!kept) return; kept = null; shape = "let go"; drawTabs(); }
+const stripEl = document.querySelector(".strip");
+stripEl.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") letGo = setTimeout(shareWidths, 300); });
+stripEl.addEventListener("pointerenter", () => clearTimeout(letGo));
+addEventListener("resize", shareWidths);
 function drawTabs() {
   const v = !!state.vertical;
   const next = JSON.stringify([v, !!state.narrow, state.active, state.tabs.map((t) => [t.id, !!t.pinned, t.group]), (state.groups || []).map((g) => [g.id, !!g.collapsed, g.name])]);
@@ -279,6 +310,7 @@ function drawTabs() {
   });
   els.forEach((el, i) => { if (tabsEl.children[i] !== el) tabsEl.insertBefore(el, tabsEl.children[i] || null); });
   while (tabsEl.children.length > els.length) tabsEl.lastChild.remove();
+  setWidths();
   if (dragging?.on) follow();
   if (was) {
     // scrolled first: the way there is measured after it (and not again on the way: below)

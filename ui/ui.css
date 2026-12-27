@@ -28,6 +28,7 @@ button { font: inherit; }
 .tabs.more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); }
 .tabs.more-left.more-right { -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); }
 .tab { position: relative; display: flex; align-items: center; gap: 8px; flex: 0 1 220px; width: 220px; min-width: 44px; height: 30px; padding: 0 5px 0 12px; border-radius: 99px; color: var(--rk-soft); font-size: 12px; cursor: default; transition: background-color var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
+.tabs.kept .tab:not(.pinned) { flex: none; width: var(--kept); } /* ui.js keepWidths */
 .tab:hover { background: var(--rk-hover); color: var(--rk-text); }
 /* the current tab's face is a part of its own, under every tab's words, so it can travel from the
    tab before (ui.js glide); the peeked list (overlay.js) has none and draws it on the row */
@@ -59,6 +60,7 @@ button { font: inherit; }
 .tab.dragging[aria-selected="true"] { background: none; }
 .tab.narrow .t { display: none; }
 .tab.narrow { padding: 0 5px; justify-content: center; }
+.tab.narrow .x { margin-left: auto; } /* at the same end as in a wide tab: the pointer finds it there as the tabs widen */
 .tab.narrow:not([aria-selected="true"]) .x { display: none; }
 .spin { width: 13px; height: 13px; border: 1.6px solid var(--rk-accent-soft); border-top-color: var(--rk-accent); border-radius: 50%; animation: spin 0.8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }

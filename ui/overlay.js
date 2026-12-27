@@ -145,7 +145,7 @@ function drawPeek() {
   let last = null;
   const rows = state.tabs.map((t, i) => {
     const g = groups.get(t.group) || null;
-    const label = g && t.group !== last ? `<button class="grp${g.collapsed ? " folded" : ""}" type="button" data-g="${g.id}" data-color="${esc(g.color)}"><i class="dot"></i><span class="n">${esc(g.name || COLORS[g.color] || "묶음")}</span><small class="c rk-num">${state.tabs.filter((x) => x.group === g.id).length}</small>${icon("down")}</button>` : "";
+    const label = g && t.group !== last ? `<button class="grp${g.collapsed ? " folded" : ""}" type="button" data-g="${g.id}" data-color="${esc(g.color)}"><i class="dot"></i><span class="n">${esc(g.name || state.colors[g.color] || "묶음")}</span><small class="c rk-num">${state.tabs.filter((x) => x.group === g.id).length}</small>${icon("down")}</button>` : "";
     last = g ? t.group : null;
     const cls = ["tab", t.pinned && "pinned", t.asleep && "asleep", g && "ing", g?.collapsed && "folded", g && state.tabs[i + 1]?.group !== t.group && "gend"].filter(Boolean).join(" ");
     return `${label}<div class="${cls}" role="tab" aria-selected="${t.id === state.active}" data-id="${t.id}"${g ? ` data-color="${esc(g.color)}"` : ""} title="${esc(t.title || t.url)}"><span class="ic">${face(t)}</span><span class="t">${esc(t.title || host(t.url))}</span><button class="btn x" type="button" aria-label="탭 닫기" tabindex="-1">${icon("close")}</button><i class="gl"></i></div>`;
@@ -208,14 +208,15 @@ function groupShown() {
 // ---- the gap between two tabs side by side, dragged (over everything while it lasts) ----
 function drawSplitDrag() {
   paint(`<div class="scrim splitdrag"></div>`);
+  const mine = open;
   let raf = 0;
   const move = (e) => {
-    if (!(e.buttons & 1) || open?.kind !== "splitdrag") { end(); return; }
+    if (!(e.buttons & 1) || open !== mine) { end(); return; }
     cancelAnimationFrame(raf);
     const l = state.frame?.left || 0;
     raf = requestAnimationFrame(() => rove.send("rove:split-ratio", (e.clientX - l - 2) / Math.max(1, innerWidth - l - 4)));
   };
-  const end = () => { removeEventListener("mousemove", move); removeEventListener("mouseup", end); if (open?.kind === "splitdrag") shut(); }; // (Escape took it away: what is open now is not this drag's)
+  const end = () => { removeEventListener("mousemove", move); removeEventListener("mouseup", end); if (open === mine) shut(); else cancelAnimationFrame(raf); }; // (else Escape took it away: what is open now is not this drag's)
   addEventListener("mousemove", move);
   addEventListener("mouseup", end);
 }

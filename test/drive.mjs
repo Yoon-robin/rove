@@ -49,10 +49,15 @@ const run = async (js) => {
   return r.result?.result?.value;
 };
 for (let i = 0; i < 60; i++) { if (await run("return !!(R && R.win && R.active && !R.overlay.webContents.isLoading())") === true) break; await sleep(250); }
+// an error in Rove's own screens fails the test, whatever it looked at: half of a screen not drawn is easy to miss
+await run(`const { app, webContents } = process.mainModule.require("electron"); globalThis.__wrong = new Set();
+  const listen = (wc) => wc.on("console-message", (e) => { if (e.level === "error" && /^Uncaught/.test(e.message) && /\\/ui\\/[^/]*$/.test(e.sourceId || "")) __wrong.add(e.message + " (" + e.sourceId.split("/").pop() + ":" + e.lineNumber + ")"); });
+  app.on("web-contents-created", (_e, wc) => listen(wc)); webContents.getAllWebContents().forEach(listen);`);
 for (const s of steps) {
   if (s.wait) await sleep(s.wait);
   if (s.js) { const v = await run(s.js); if (v !== undefined) console.log(typeof v === "string" ? v : JSON.stringify(v)); }
 }
+for (const w of (await run("return [...__wrong]")) || []) console.log("FAIL 화면에서 난 오류: " + w);
 await run("R.win.close()");
 await sleep(800);
 // the profile goes once Rove is gone: its helper processes hold files a moment after the kill

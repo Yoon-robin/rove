@@ -108,4 +108,4 @@ function files({ home, copied = {}, log = () => {} }) {
   }
   return { load, save, flush, keepCopies, renewCopies };
 }
-module.exports = { files, putNow };
+module.exports = { files, putNow, gone };

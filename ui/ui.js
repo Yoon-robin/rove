@@ -79,7 +79,7 @@ function tabEl(t) {
   }
   el.querySelector(".t").textContent = t.title || readable(t.url || "");
   const g = (state.groups || []).find((x) => x.id === t.group);
-  el.title = (t.title || readable(t.url || "")) + (t.shown ? ` · ${t.shown}에 보이는 중` : "") + (t.crashed ? " · 멈춤" : "") + (t.asleep ? " · 자는 중" : "") + (t.pinned ? " · 고정" : "") + (g ? ` · ${g.name || COLORS[g.color]}` : "");
+  el.title = (t.title || readable(t.url || "")) + (t.shown ? ` · ${t.shown}에 보이는 중` : "") + (t.crashed ? " · 멈춤" : "") + (t.asleep ? " · 자는 중" : "") + (t.pinned ? " · 고정" : "") + (g ? ` · ${g.name || state.colors[g.color]}` : "");
   el.setAttribute("aria-selected", String(t.id === state.active));
   return el;
 }
@@ -471,7 +471,7 @@ function drawTools() {
   $("newver").hidden = !ready;
   if (ready) $("newver").title = `Rove ${ready}`;
   // closed with the keyboard in it (Escape, ×): the page has the keyboard again
-  if (!state.findOpen && $("find").contains(document.activeElement)) rove.send("rove:focus-page");
+  if (!state.findOpen && $("find").contains(document.activeElement)) rove.send("rove:find-left");
   $("find").hidden = !state.findOpen;
   drawAsk();
   drawSplit();
@@ -563,7 +563,11 @@ function fillAsk(a) {
 // one question may go and the next take its buttons between a press and its release: the answer is
 // for the question that was pressed
 let askPress = null;
-for (const press of ["pointerdown", "keydown"]) $("ask").addEventListener(press, () => { askPress = { id: state.ask?.id }; });
+for (const press of ["pointerdown", "keydown"]) $("ask").addEventListener(press, (e) => {
+  if (e.repeat && (e.key === "Enter" || e.key === " ")) return e.preventDefault(); // held down: one answer
+  askPress = { id: state.ask?.id };
+});
+for (const end of ["pointerup", "pointercancel", "keyup"]) addEventListener(end, () => setTimeout(() => { askPress = null; })); // after its click
 function reply(yes, keep) {
   const a = state.ask, on = askPress;
   askPress = null;

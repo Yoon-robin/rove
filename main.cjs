@@ -795,7 +795,8 @@ function wire(tab) {
     tab.again = null; // it came
     posted.delete(wc.id);
     const moved = hostOf(url) !== hostOf(tab.url);
-    tab.url = url;
+    leaveSite(tab, url); // sent on to another site on the way
+    tab.url = tab.at = url;
     // a page brought back whole (Back) does not say its icon again: the one it said before
     tab.favicon = tab.icons?.get(url) || null;
     tab.awake = false;
@@ -1240,7 +1241,6 @@ function go(text, tab = active) {
   // a mail or phone address opens no page: the tab keeps its own address and name
   if (/^(mailto|tel):/i.test(url)) return void tab.view.webContents.loadURL(url).catch(() => {});
   tab.failed = tab.again = null;
-  leaveSite(tab, url); // here: from the next line on the tab says it is there already
   tab.url = url;
   tab.crashed = false;
   if (url !== HOME_PAGE) tab.title = askedTitle(url);
@@ -1681,6 +1681,7 @@ function messages() {
   on("rove:print", () => { hideOverlay(); active?.view.webContents.print(); });
   on("rove:save-page", () => { hideOverlay(); savePageAs(); });
   on("rove:focus-page", () => active?.view.webContents.focus());
+  on("rove:find-left", () => { if (!findOpen) active?.view.webContents.focus(); }); // not when it was opened again meanwhile
   on("rove:focus-tab", focusTab);
   on("rove:suggest", (text, rect, fill) => {
     const typed = String(text || ""), inline = fill ? completion(typed) : "";
@@ -2424,9 +2425,10 @@ function dropAsks(tab) {
   layout();
   tell();
 }
-// to another site: what the last one asked, and what it was given for now, stay behind
+// to another site: what the last one asked, and what it was given for now, stay behind. By the page the tab
+// has (tab.at), not tab.url: that is already where the address bar sent it
 function leaveSite(tab, url) {
-  if (originOf(url) !== originOf(tab.url)) { dropAsks(tab); tab.once = null; }
+  if (originOf(url) !== originOf(tab.at)) { dropAsks(tab); tab.once = null; }
 }
 function answer(id, yes, keep = true) {
   const a = asks.find((x) => x.id === id);

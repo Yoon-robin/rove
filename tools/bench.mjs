@@ -1,4 +1,4 @@
-// node tools/bench.mjs [name=app folder | brave=brave.exe ...] [--runs 3] [--only start,memory,hand]
+// node tools/bench.mjs [name=app folder | brave=brave.exe ...] [--runs 3] [--only start,memory,hand,lived]
 // The numbers Rove is held to, taken in turns (AB, BA, …) from this folder, an older commit unpacked
 // under out/, tools/bench-shell (Chromium alone) or Brave. Each start is hidden, silent and has a
 // profile of its own that goes afterwards. Every value is kept in out/bench/; a step that did not do
@@ -7,6 +7,7 @@
 // dictionaries/) and readability/ with Readability*.js: without them it does less and looks lighter.
 import { spawn, execFile } from "node:child_process";
 import { createServer } from "node:http";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, tmpdir, freemem } from "node:os";
 import { join, dirname, resolve } from "node:path";
@@ -15,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), ".."), args = process.argv.slice(2);
 const opt = (name, dflt) => { const i = args.indexOf(name); return i < 0 ? dflt : args.splice(i, 2)[1]; };
-const runs = Number(opt("--runs", 3)), only = opt("--only", "start,memory,hand").split(",");
+const runs = Number(opt("--runs", 3)), only = opt("--only", "start,memory,hand,lived").split(",");
 const apps = (args.length ? args : [`rove=${root}`]).map((a) => { const i = a.indexOf("="); return { name: a.slice(0, i), at: resolve(a.slice(i + 1)) }; });
 const electron = join(root, "node_modules", "electron", "dist", "electron.exe");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -95,7 +96,7 @@ async function takeStart(a, home, got) {
   const isRove = b.run && await b.run("return 'overlay' in R");
   if (isRove) {
     const ui = (js) => b.run(`return R.win.webContents.executeJavaScript(${JSON.stringify(js)})`);
-    got["켬 → 창 화면이 그려짐 ms"] = Math.round(await ui(painted) - b.t0);
+    got["켬 → 창 화면이 그려짐 ms"] = Math.round(await until("창 화면의 첫 그림", () => ui(painted)) - b.t0);
     got["켬 → 주소창이 글자를 받음 ms"] = Math.round(await ui("performance.timeOrigin + performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd") - b.t0);
     for (let i = 1; i < 6; i++) await b.open(i);
     await until("여섯 탭", async () => await b.full() === 6);
@@ -166,12 +167,47 @@ async function handOnce(a, home) {
   return got;
 }
 
-const TAKE = { start: takeStart, memory: takeMemory, hand: takeHand };
+// the start of a Rove that has been lived in: 5,000 places in its history, 400 bookmarks, icons for
+// 300 sites and twelve tabs from yesterday; then the same with four extensions (each a content
+// script and a worker of 1 MB, about a password manager's)
+function livedIn(home, extensions) {
+  const day = 864e5, now = Date.now(), host = (i) => `site${i % 300}.example.com`, put = (name, v) => writeFileSync(join(home, name), JSON.stringify(v));
+  put("history.json", Array.from({ length: 5000 }, (_, i) => ({ url: `https://${host(i)}/page/${i}?q=${i}`, title: `어느 날 본 글 ${i} — ${host(i)}`, at: now - (5000 - i) * day / 60 })));
+  put("bookmarks.json", Array.from({ length: 400 }, (_, i) => ({ url: `https://${host(i)}/kept/${i}`, title: `남겨 둔 글 ${i}`, at: now - i * day })));
+  put("icons.json", Object.fromEntries(Array.from({ length: 300 }, (_, i) => [host(i), "data:image/png;base64," + "iVBORw0KGgo".repeat(180)])));
+  const urls = Array.from({ length: 12 }, (_, i) => url(i));
+  put("tabs.json", { windows: [{ urls, titles: urls.map((u, i) => `어제 탭 ${i}`), pinned: urls.map((u, i) => i < 2), group: urls.map(() => null), groups: [], active: 5, bounds: null, nav: urls.map((u) => ({ entries: [{ url: u, title: "" }], index: 0 })) }] });
+  for (let i = 0; i < extensions; i++) {
+    const der = generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ type: "spki", format: "der" });
+    const id = [...createHash("sha256").update(der).digest("hex").slice(0, 32)].map((c) => String.fromCharCode(97 + parseInt(c, 16))).join("");
+    const at = join(home, "Extensions", id, "1.0_0"); mkdirSync(at, { recursive: true });
+    writeFileSync(join(at, "manifest.json"), JSON.stringify({ manifest_version: 3, name: `확장 ${i}`, version: "1.0", key: der.toString("base64"), permissions: ["storage", "tabs"], action: {},
+      background: { service_worker: "worker.js" }, content_scripts: [{ matches: ["http://127.0.0.1/*"], js: ["page.js"], run_at: "document_start" }] }));
+    writeFileSync(join(at, "page.js"), `document.documentElement.dataset.ext${i} = "on";`);
+    writeFileSync(join(at, "worker.js"), Array.from({ length: 9000 }, (_, n) => `function part${n}(a, b) { const c = { a, b, n: ${n} }; return c.a ? [c.b, c.n].join("-${n}") : null; } part${n}(${n}, 1);`).join("\n"));
+  }
+}
+async function takeLived(a, home, got) {
+  for (const [name, extensions] of [["확장 없이", 0], ["확장 넷", 4]]) {
+    const at = join(home, String(extensions)); mkdirSync(at); livedIn(at, extensions);
+    let b = await start(a, at); await b.painted(); await sleep(2500); await b.quit(); // the first makes the profile
+    b = await start(a, at);
+    got[`오래 쓴 것, ${name}: 켬 → 어제 탭 ms`] = Math.round(await b.painted() - b.t0);
+    const ui = (js) => b.run(`return R.win.webContents.executeJavaScript(${JSON.stringify(js)})`);
+    got[`오래 쓴 것, ${name}: 켬 → 창 화면 ms`] = Math.round(await until("창 화면의 첫 그림", () => ui(painted)) - b.t0);
+    got[`오래 쓴 것, ${name}: 켬 → 주소창 ms`] = Math.round(await ui("performance.timeOrigin + performance.getEntriesByType('navigation')[0].domContentLoadedEventEnd") - b.t0);
+    const back = await b.run("return R.tabs.length"); if (back !== 12) throw new Error(`열두 탭 가운데 ${back}개만 돌아옴`);
+    if (extensions) { const n = await b.run("return R.active.view.webContents.executeJavaScript('Object.keys(document.documentElement.dataset).length')"); if (n !== extensions) throw new Error(`확장 ${extensions}개 가운데 ${n}개만 첫 쪽에 듦`);
+      await until("확장 일꾼", () => b.run(`return Object.keys(R.active.view.webContents.session.serviceWorkers.getAllRunning()).length === ${extensions}`)); }
+    await sleep(500); await b.quit();
+  }
+}
+const TAKE = { lived: takeLived, start: takeStart, memory: takeMemory, hand: takeHand };
 const taken = [];
 for (let i = 0; i < runs; i++) for (const a of i % 2 ? [...apps].reverse() : apps) {
   const got = {};
   for (const what of only) {
-    if (what === "hand" && isBrave(a)) continue;
+    if (what === "hand" && isBrave(a) || what === "lived" && !existsSync(join(a.at, "extensions.cjs"))) continue; // (a lived-in profile is Rove's own files)
     const home = mkdtempSync(join(tmpdir(), "rove-bench-"));
     try { await TAKE[what](a, home, got); } finally { try { rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { console.log(`프로필을 못 지웠어요: ${home}`); } }
   }

@@ -1,6 +1,8 @@
 // node test/drive.mjs <steps.mjs>: starts Rove hidden (ROVE_TEST) with its
 // own profile, runs each step's JS in the main process (globalThis.__rove)
 // and prints what it returns. Steps: [{ js, wait }] ; `js` may be async.
+// A test that needs a profile already lived in also exports before(home, runOnce): it runs ahead of the
+// start; runOnce(ms) starts Rove there for that long (an extension's worker is registered in the first start).
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,14 +11,19 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = join(HERE, "..");
-const steps = (await import(pathToFileURL(process.argv[2]).href)).default;
+const { default: steps, before } = await import(pathToFileURL(process.argv[2]).href);
 const home = mkdtempSync(join(tmpdir(), "rove-test-"));
 const port = 9300 + Math.floor(Math.random() * 500);
 // ROVE_EXE: the packaged Rove.exe instead of the repository's Electron
 // ROVE_ARG: one more switch for Electron (spell-offline.mjs: --log-net-log=…)
 const extra = process.env.ROVE_ARG ? [process.env.ROVE_ARG] : [];
 const exe = process.env.ROVE_EXE || join(APP, "node_modules", "electron", "dist", "electron.exe");
-const child = spawn(exe, process.env.ROVE_EXE ? [`--inspect=${port}`, ...extra] : [`--inspect=${port}`, ...extra, APP], { env: { ...process.env, ROVE_TEST: "1", ROVE_HOME: home, ROVE_START: process.env.ROVE_START || "" }, stdio: ["ignore", "pipe", "pipe"] });
+const env = { ...process.env, ROVE_TEST: "1", ROVE_HOME: home, ROVE_START: process.env.ROVE_START || "" };
+await before?.(home, async (ms) => {
+  const c = spawn(exe, process.env.ROVE_EXE ? extra : [...extra, APP], { env, stdio: "ignore" }), gone = new Promise((r) => c.once("exit", r));
+  await new Promise((r) => setTimeout(r, ms)); c.kill(); await gone;
+});
+const child = spawn(exe, process.env.ROVE_EXE ? [`--inspect=${port}`, ...extra] : [`--inspect=${port}`, ...extra, APP], { env, stdio: ["ignore", "pipe", "pipe"] });
 let log = "";
 child.stdout.on("data", (b) => (log += b));
 child.stderr.on("data", (b) => (log += b));

@@ -20,10 +20,10 @@ export default [
   { js: `KEY("w", "c"); await sleep(600); const got = { tabs: R.tabs.length, active: R.tabs.indexOf(R.active), given: LAST() };
     return CHECK("Ctrl+W: the page of the tab after it", got.tabs === 2 && got.given === got.active, got);` },
   { js: `R.newTab(R.HOME_PAGE || "rove://ui/newtab.html"); await sleep(800); WATCH(); KEY("1", "c"); await sleep(300); LAST();
-    const ok = await R.win.webContents.executeJavaScript("(() => { const t = document.querySelectorAll('.tab')[2]; for (const type of ['mousedown', 'mouseup', 'click']) t.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 })); return !!t; })()");
+    const ok = await R.win.webContents.executeJavaScript("(() => { const t = document.querySelectorAll('.tab')[2]; for (const type of ['mousedown', 'mouseup', 'click']) t.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, detail: 1 })); return !!t; })()");
     await sleep(500); const got = { clicked: ok, active: R.tabs.indexOf(R.active), given: LAST(), input: await BAR_INPUT() };
     return CHECK("a click on a new tab in the strip: the address bar", got.active === 2 && got.given === "bar" && got.input === "url", got);` },
-  { js: `await R.win.webContents.executeJavaScript("(() => { const t = document.querySelectorAll('.tab')[0]; for (const type of ['mousedown', 'mouseup', 'click']) t.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0 })); })()");
+  { js: `await R.win.webContents.executeJavaScript("(() => { const t = document.querySelectorAll('.tab')[0]; for (const type of ['mousedown', 'mouseup', 'click']) t.dispatchEvent(new MouseEvent(type, { bubbles: true, button: 0, detail: 1 })); })()");
     await sleep(500); const got = { active: R.tabs.indexOf(R.active), given: LAST() };
     return CHECK("a click on a tab in the strip: its page (not the strip)", got.active === 0 && got.given === 0, got);` },
 ];

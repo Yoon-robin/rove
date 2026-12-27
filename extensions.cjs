@@ -50,8 +50,8 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
   // What the first windows and tabs do is told to the extensions once their workers are up: the
   // library sends an event only to the listeners there are, and a worker adds its own as it comes up
   const { router } = api.ctx, held = [];
-  router.sendEvent = (...event) => { held.push(event); };
-  const tellHeld = () => { router.sendEvent = told; for (const event of held) told(...event); };
+  router.sendEvent = (...event) => { held.push(structuredClone(event)); }; // as it was then: main.cjs assignTabDetails
+  const tellHeld = () => { router.sendEvent = told; for (const event of held.splice(0)) told(...event); };
   // Chrome puts a worker to sleep 30 s after the last it was told. Electron does not count what the library tells it:
   // one whose button was pressed 29 s after it came up went a second later, its work half done
   const told = (to, name, ...args) => {

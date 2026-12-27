@@ -29,16 +29,34 @@ const chosenIn = (tabs) => tabs.querySelector('[aria-selected="true"]')?.textCon
 function look() {
   const box = root.querySelector(".pop, .peek"), list = root.querySelector(".list, .sidelist");
   if (!box) return null;
-  return { kind: root.dataset.kind, name: box.getAttribute("aria-label"), h: box.offsetHeight, asked: root.querySelector("input[type=search]")?.value || "",
+  return { kind: root.dataset.kind, name: box.getAttribute("aria-label"), h: box.offsetHeight, asked: root.querySelector("input[type=search]")?.getAttribute("value") || "",
     scroll: list?.scrollTop || 0, chosen: [...root.querySelectorAll(".rk-tabs")].map(chosenIn),
     on: new Map([...root.querySelectorAll(".rk-switch")].map((b) => [b.getAttribute("aria-label"), b.getAttribute("aria-checked")])),
     rows: new Map([...root.querySelectorAll(".list .item:is([data-url], [data-dl], [data-id])")].map((el) => [rowKey(el), el.getBoundingClientRect().top])) };
 }
+// the search field being typed in stays, and what is around it is drawn: taken out even for a moment, it ends the
+// Hangul letter being put together (한글 came out as ㅎ하한…). So whoever draws one sets its on…, and leaves its caret be
+function aroundField(html) {
+  const field = document.activeElement;
+  if (field.type !== "search" || root.dataset.kind !== open.kind) return false;
+  const page = document.createElement("template");
+  page.innerHTML = html;
+  let there = page.content.getElementById(field.id);
+  const box = (el) => el.closest(".pop").getAttribute("aria-label");
+  if (!there || there.value !== field.value || there.placeholder !== field.placeholder || box(there) !== box(field)) return false;
+  field.setAttribute("value", there.value); // what was asked for when this was drawn: look()
+  for (let here = field; here !== root; here = here.parentNode, there = there.parentNode) {
+    for (const el of [...here.parentNode.childNodes]) if (el !== here) el.remove();
+    while (there.previousSibling) here.before(there.parentNode.firstChild);
+    while (there.nextSibling) here.parentNode.append(there.nextSibling);
+  }
+  return true;
+}
 function paint(html) {
   clearTimeout(leaving);
   root.classList.remove("leaving");
-  const was = look();
-  root.innerHTML = html;
+  const was = look(), kept = aroundField(html);
+  if (!kept) root.innerHTML = html;
   opener?.drew(true);
   root.dataset.kind = open.kind;
   const box = root.querySelector(".pop, .peek");
@@ -47,10 +65,10 @@ function paint(html) {
   if (!redraw && !next) cameAt = performance.now();
   // drawn again while still coming in: it goes on from there
   const since = performance.now() - cameAt;
-  if (since < ENTER && !next) { box.classList.add("enter"); box.style.animationDelay = `${-since}ms`; }
+  if (since < ENTER && !next && !kept) { box.classList.add("enter"); box.style.animationDelay = `${-since}ms`; }
   if (!was || !(redraw || next)) return;
   const list = root.querySelector(".list");
-  const same = redraw && was.name === box.getAttribute("aria-label"), now = root.querySelector("input[type=search]")?.value || "";
+  const same = redraw && was.name === box.getAttribute("aria-label"), now = root.querySelector("input[type=search]")?.getAttribute("value") || "";
   if (list && same && was.asked === now) list.scrollTop = was.scroll;
   if (calm.matches) return;
   const go = (el, frames, duration = 220, more) => el.animate(frames, { duration, easing: EASE, ...more });
@@ -108,12 +126,12 @@ rove.on("rove:overlay", (what, moving) => {
   open = what;
   // opened from the keyboard: no motion (ui.css .keyed)
   if (what?.kind !== was) document.body.classList.toggle("keyed", !!what?.keyed);
-  if (what?.kind === "drawer") { if ((was !== "drawer" || what.panel) && (what.panel || panel) !== panel) { panel = what.panel; query = ""; } sure = false; }
+  if (what?.kind === "drawer") { if ((was !== "drawer" || what.panel) && (what.panel || panel) !== panel) { panel = what.panel; query = ""; } sure = false; seek = !!what.keyed; }
   if (what?.kind === "pass" && was !== "pass") { pq = ""; pmsg = ""; ppeek = undefined; psecond = null; pagain = null; }
   if (what?.kind !== "pass") stopTick();
   if (what?.kind === "site" && was !== "site") { siteSure = false; siteMsg = null; siteKey = ""; }
   if (what?.kind === "tabs" && was !== "tabs") { tq = ""; tsel = 0; }
-  if (what?.kind === "drawer" && was !== "drawer") { importing = null; importMsg = null; renaming = null; seek = !!what.keyed; }
+  if (what?.kind === "drawer" && was !== "drawer") { importing = null; importMsg = null; renaming = null; }
   if (what && what.kind !== was && !(MENUS.includes(was) && MENUS.includes(what.kind))) hand = !what.keyed; // from box to box: how it was pressed there
   if (what?.importing) importing = true; // the first run's 가져오기: straight to the browsers list
   if (what?.kind === "share" && was !== "share") { shareFrom = what.screens.length ? "screens" : "windows"; sharePick = null; shareSound = true; }
@@ -237,10 +255,15 @@ function drawSplitDrop() {
 // ---- open tabs, found by name (Ctrl+Shift+A) ----------------------------------------------
 let tq = ""; // what is typed
 let tsel = 0; // the chosen row
-async function drawTabs() {
-  const mine = open;
-  const closed = (await rove.ask("rove:closed")) || [];
-  if (open !== mine) return;
+let closed = []; // the tabs closed lately
+// typing and the arrows draw at once, from what is known: Enter right after them opens what they chose
+async function drawTabs(ask = true) {
+  if (ask) {
+    const mine = open;
+    const now = (await rove.ask("rove:closed")) || [];
+    if (open !== mine) return;
+    closed = now;
+  }
   const q = tq.trim().toLowerCase();
   const hit = (title, url) => !q || `${title} ${url}`.toLowerCase().includes(q);
   const live = state.tabs.filter((t) => hit(t.title, t.url));
@@ -254,7 +277,6 @@ async function drawTabs() {
       <button class="btn hover" data-close="${r.t.id}" aria-label="탭 닫기" title="탭 닫기">${icon("close")}</button></div>`;
     return `<div class="item${on}" role="option" aria-selected="${n === tsel}" data-n="${n}">${icon("clock")}<div class="w"><b>${esc(host(r.u))}</b><small>${esc(r.u)}</small></div></div>`;
   };
-  const keep = document.activeElement?.id === "tq";
   paint(`<div class="scrim"></div><div class="pop tabfind rk-menu" role="dialog" aria-label="탭 찾기">
     <div class="search"><input class="rk-input" id="tq" type="search" placeholder="탭 찾기" spellcheck="false" value="${esc(tq)}" role="combobox" aria-expanded="true" aria-controls="tl"></div>
     <div class="list" id="tl" role="listbox">${live.length ? `<div class="rk-label">열린 탭 <span class="rk-num">${live.length}</span></div>${rows.slice(0, live.length).map(row).join("")}` : ""}
@@ -263,17 +285,17 @@ async function drawTabs() {
   const go = (n) => { const r = rows[n]; if (!r) return; if (r.kind === "tab") rove.send("rove:select", r.t.id); else rove.send("rove:new-tab", r.u); shut(); };
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   const input = root.querySelector("#tq");
-  input.addEventListener("input", () => { tq = input.value; tsel = 0; drawTabs(); });
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); tsel = Math.max(0, Math.min(rows.length - 1, tsel + (e.key === "ArrowDown" ? 1 : -1))); drawTabs(); }
+  input.oninput = () => { tq = input.value; tsel = 0; drawTabs(false); };
+  input.onkeydown = (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); tsel = Math.max(0, Math.min(rows.length - 1, tsel + (e.key === "ArrowDown" ? 1 : -1))); drawTabs(false); }
     else if (e.key === "Enter") { e.preventDefault(); go(tsel); }
-  });
+  };
   root.querySelectorAll(".item[data-n]").forEach((el) => el.addEventListener("click", (e) => { if (!e.target.closest("button")) go(Number(el.dataset.n)); }));
   root.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => rove.send("rove:close", Number(b.dataset.close))));
   // a site icon that does not load: the globe, as in the tab strip
   root.querySelectorAll(".tabfind img.fav").forEach((img) => img.addEventListener("error", () => { img.outerHTML = icon("globe"); }));
   root.querySelector(".item.sel")?.scrollIntoView({ block: "nearest" });
-  if (keep || !root.contains(document.activeElement) || document.activeElement === document.body) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+  if (!root.contains(document.activeElement)) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
 }
 
 // ---- this site: under the lock in the address bar ---------------------------------------
@@ -370,6 +392,8 @@ function drawShare() {
   });
   if (!root.contains(document.activeElement) || document.activeElement === document.body) root.querySelector('.src[aria-pressed="true"], .src, [data-cancel]')?.focus();
 }
+// a key that belongs to the letter being put together (Enter lets it go) is not ours
+document.addEventListener("keydown", (e) => { if (e.isComposing) e.stopImmediatePropagation(); }, true);
 document.addEventListener("keydown", (e) => { if (e.key === "Enter" && open?.kind === "share" && sharePick && !e.target.closest?.("button, input")) rove.send("rove:share", open.id, sharePick, shareSound); });
 
 // ---- RobinPass ------------------------------------------------------------------------
@@ -523,7 +547,7 @@ async function drawPass() {
     draw();
   });
   const q = root.querySelector("#pq");
-  q?.addEventListener("input", () => { pq = q.value; draw(); });
+  if (q) q.oninput = () => { pq = q.value; draw(); };
   root.querySelectorAll("[data-view]").forEach((b) => b.addEventListener("click", () => {
     if (pview === b.dataset.view) return;
     pview = b.dataset.view; pq = ""; pmsg = ""; draw();
@@ -561,7 +585,7 @@ async function drawPass() {
   if (back) { back.focus(); return; }
   // an element without an id (a button just pressed, the page body) gives "": "#" alone is no selector and threw
   const focus = (keepFocus && root.querySelector(`#${keepFocus}`)) || root.querySelector("#pc, #pe:placeholder-shown, #pp, #pq");
-  if (focus) { focus.focus(); if (focus.id === "pq") focus.setSelectionRange(focus.value.length, focus.value.length); }
+  if (focus && focus !== document.activeElement) { focus.focus(); if (focus.id === "pq") focus.setSelectionRange(focus.value.length, focus.value.length); }
 }
 
 // ---- suggestions --------------------------------------------------------------------
@@ -858,8 +882,10 @@ async function drawDrawer() {
   root.querySelectorAll("[data-panel]").forEach((b) => b.addEventListener("click", () => { panel = b.dataset.panel; query = ""; sure = false; importing = null; importMsg = null; dropping = null; renaming = null; draw(); }));
   const q = root.querySelector("#q");
   if (q) {
-    q.addEventListener("input", () => { query = q.value; draw(); });
-    if (keepFocus) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } else if (seek) { q.focus(); q.select(); }
+    q.oninput = () => { query = q.value; draw(); };
+    if (q === document.activeElement) { /* kept as it was: aroundField() */ }
+    else if (keepFocus) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+    else if (seek) { q.focus(); q.select(); }
   }
   seek = false;
   root.querySelectorAll(".item[data-url]").forEach((el) => el.addEventListener("mouseup", (e) => {

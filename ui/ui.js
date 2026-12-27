@@ -40,11 +40,9 @@ function tabEl(t) {
       if (e.button === 1) { e.preventDefault(); keepWidths(el); rove.send("rove:close", t.id); return; }
       if (e.button === 0 && !e.target.closest(".x, .snd")) { rove.send("rove:select", t.id); dragFrom(el, e); }
     });
-    // after the press (not on it: a drag from the strip keeps going), the keys go to the tab chosen
-    el.addEventListener("click", (e) => { if (e.button === 0 && !e.target.closest(".x, .snd")) rove.send("rove:focus-tab"); });
-    el.querySelector(".x").addEventListener("click", (e) => { e.stopPropagation(); if (e.pointerType === "mouse") keepWidths(el); rove.send("rove:close", t.id); if (!keyed(e)) rove.send("rove:focus-tab"); });
+    el.querySelector(".x").addEventListener("click", (e) => { if (e.pointerType === "mouse") keepWidths(el); rove.send("rove:close", t.id); });
     el.addEventListener("contextmenu", (e) => { e.preventDefault(); rove.send("rove:tab-menu", Number(el.dataset.id)); });
-    el.querySelector(".snd").addEventListener("click", (e) => { e.stopPropagation(); rove.send("rove:mute", Number(el.dataset.id)); if (!keyed(e)) rove.send("rove:focus-tab"); });
+    el.querySelector(".snd").addEventListener("click", () => rove.send("rove:mute", Number(el.dataset.id)));
   }
   const snd = el.querySelector(".snd");
   snd.hidden = !t.sound;
@@ -94,7 +92,7 @@ function groupEl(g, count) {
     el.className = "grp";
     el.dataset.g = g.id;
     el.innerHTML = `<i class="dot"></i><span class="n"></span><small class="c rk-num"></small>${icon("down")}`;
-    el.addEventListener("click", (e) => { rove.send("rove:group-fold", Number(el.dataset.g)); if (!keyed(e)) rove.send("rove:focus-tab"); });
+    el.addEventListener("click", () => rove.send("rove:group-fold", Number(el.dataset.g)));
     el.addEventListener("contextmenu", (e) => { e.preventDefault(); editGroup(Number(el.dataset.g)); });
   }
   const name = g.name || state.colors[g.color] || "묶음";
@@ -639,15 +637,15 @@ $("menu").addEventListener("click", (e) => rove.send("rove:overlay", { kind: "me
 $("downloads").addEventListener("click", (e) => rove.send("rove:overlay", { kind: "drawer", panel: "downloads", keyed: keyed(e) }));
 $("revive").addEventListener("click", () => rove.send("rove:reload"));
 $("newver").addEventListener("click", () => rove.send("rove:relaunch"));
-// pressed with the mouse these leave the keys with the page, as in Chrome (after their own word above)
-for (const id of ["back", "forward", "reload", "home", "star", "read", "revive", "sideFold"]) $(id).addEventListener("click", (e) => { if (!keyed(e)) rove.send("rove:focus-tab"); });
+// pressed with the mouse these leave the keys with the page, as in Chrome: on the way out, after their own word (and
+// after the press, not on it: a drag from the strip keeps going). An extension's popup is a window of its own
+const LETS_GO = ".tab, .grp, #sideFold, #back, #forward, #reload, #home, #star, #read, #revive, #actions";
+addEventListener("click", (e) => { if (!keyed(e) && e.target.closest(LETS_GO)) rove.send("rove:focus-tab"); });
+// and so does a press on nothing: the bar's bare ground, a button that is off
+addEventListener("pointerup", (e) => { if (e.pointerType === "mouse" && document.activeElement === document.body) rove.send("rove:focus-tab"); }, true);
 rove.on("rove:page-focus", () => { if (!document.hasFocus()) document.activeElement.blur(); }); // the field left for the page is not where to come back to
 // a window come back to with the keys on nothing (a menu was open when it was left, or its front tab changed): the page
 rove.on("rove:window-focus", () => setTimeout(() => { if (document.hasFocus() && document.activeElement === document.body) rove.send("rove:focus-tab"); }, 50)); // (after a press on the address bar that brought it back)
-// an extension's button too (its popup is a window of its own: closed, the page has them)
-$("actions").addEventListener("click", (e) => { if (!keyed(e)) rove.send("rove:focus-tab"); }, true);
-// and so does a press on nothing: the bar's bare ground, a button that is off
-addEventListener("pointerup", (e) => { if (e.pointerType === "mouse" && document.activeElement === document.body) rove.send("rove:focus-tab"); }, true);
 
 // ---- the address bar ------------------------------------------------------------
 let items = [];
@@ -671,7 +669,7 @@ url.addEventListener("input", (e) => {
   if (url.value.trim()) suggest(); else close();
   drawLead();
 });
-url.addEventListener("blur", () => { setTimeout(() => { editing = false; close(); drawTools(); }, 150); });
+url.addEventListener("blur", () => { setTimeout(() => { if (document.hasFocus() && document.activeElement === url) return; editing = false; close(); drawTools(); }, 150); });
 url.addEventListener("keydown", (e) => {
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     if (!suggestShown) return;

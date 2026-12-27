@@ -378,6 +378,7 @@ function windowKept(w) {
 // a tab's back and forward list (a sleeping tab holds its own); a failed page's is not kept
 function navOf(tab) {
   if (tab.failed) return null;
+  if (tab.nav) return tab.nav; // closed itself: pageGone()
   if (tab.asleep) return { entries: tab.asleep.entries, index: tab.asleep.index };
   const h = tab.view.webContents.navigationHistory;
   return { entries: h.getAllEntries(), index: h.getActiveIndex() };
@@ -450,7 +451,7 @@ function newTab(url, { background = false, asked = true, at = tabs.length, after
   // the pinned ones stay first: a new tab goes after them
   const pins = tabs.filter((t) => t.pinned).length;
   if (after) at = tabs.indexOf(after) + 1;
-  at = tab.pinned ? Math.min(at, pins) : Math.max(at, pins);
+  at = tab.pinned ? Math.max(0, Math.min(at, pins)) : Math.max(at, pins); // (an extension may say any number)
   // opened from a tab in a group: it goes in the group too (as in Chrome)
   tab.group = tab.pinned ? null : group !== undefined ? group : after && !after.pinned ? after.group || null : null;
   tabs.splice(at, 0, tab);
@@ -497,30 +498,44 @@ function sleepTab(tab) {
   const h = old.navigationHistory;
   const entries = h.getAllEntries();
   if (!entries.length) return false;
-  tab.asleep = { entries, index: h.getActiveIndex(), muted: old.isAudioMuted() };
-  tab.closing = old;
-  const id = old.id;
-  const view = tab.view;
-  // a page that asks to be left stops this (will-prevent-unload, in wire())
-  old.once("destroyed", () => { blocked.delete(id); if (!tab.w.gone) within(tab.w, () => swapView(tab, view)); });
+  tab.asleep = tab.left = { entries, index: h.getActiveIndex(), muted: old.isAudioMuted() };
+  tab.closing = tab.sent = old; // gone: swapView (pageGone); a page that asks to be left stops this (will-prevent-unload, in wire())
   old.close({ waitForBeforeUnload: true });
   // a page that does not answer: it stays as it is, awake
   setTimeout(() => { if (tab.closing === old && !old.isDestroyed()) { tab.closing = null; tab.asleep = null; tab.wakeAfter = false; tab.awake = true; tell(); } }, 5000).unref?.(); // tell() is every window's
   tell();
   return true;
 }
-function swapView(tab, was) {
-  tab.closing = null;
-  if (!tabs.includes(tab) || tab.view !== was) return; // closed meanwhile
-  if (!tab.asleep) { // given up on (the 5 s timer): its page is gone anyway, so load it again
-    tab.view = pageView(); win.contentView.removeChildView(was); addPage(tab.view); wire(tab);
-    tab.view.webContents.loadURL(tab.url).catch(() => {}); layout(); tell(); return;
+// a tab's page is gone: sent to sleep by us, or it closed itself (window.close(), as a login page opened
+// in a tab does) and its tab goes with it. closeTab() asks the tab's page things: a new, empty one answers
+function pageGone(tab, wc, was) {
+  if (tab.sent === wc) { tab.sent = null; swapView(tab); return; }
+  if (!tabs.includes(tab)) return; // closed by us
+  const old = tab.view;
+  tab.view = pageView();
+  tab.nav = was?.nav;
+  win.contentView.removeChildView(old);
+  addPage(tab.view);
+  closeTab(tab);
+  if (tab.w.gone) return;
+  if (tabs.includes(tab)) { // its private window stays (closeTab): the page again
+    tab.asleep = tab.nav || { entries: [], index: 0 };
+    tab.nav = null;
+    wire(tab);
+    wake(tab);
   }
+  if (was?.keys) focusTab();
+}
+function swapView(tab) {
+  tab.closing = null;
+  if (!tabs.includes(tab)) return; // closed meanwhile
+  const was = tab.view;
+  if (!tab.asleep) { tab.asleep = tab.left; tab.wakeAfter = true; } // given up on (the 5 s timer), and gone after all: back again
   tab.view = pageView();
   win.contentView.removeChildView(was);
   addPage(tab.view);
   wire(tab);
-  if (tab.asleep?.muted) tab.view.webContents.setAudioMuted(true);
+  if (tab.asleep.muted) tab.view.webContents.setAudioMuted(true);
   if (tab.wakeAfter) { tab.wakeAfter = false; wake(tab); }
   layout();
   tell();
@@ -529,7 +544,7 @@ function wake(tab) {
   const s = tab?.asleep;
   if (!s) return;
   if (tab.closing) { tab.wakeAfter = true; return; } // the old page is still going
-  tab.asleep = null;
+  tab.asleep = tab.left = null;
   tab.seen = Date.now();
   const wc = tab.view.webContents;
   const url = s.entries[s.index]?.url || tab.url;
@@ -553,6 +568,7 @@ function closeTab(tab) {
   if (closed.length > 25) closed.shift();
   tabs.splice(i, 1);
   if (split?.a === tab || split?.b === tab) split = null;
+  if (fullTab === tab) { fullTab = null; win.setFullScreen(false); }
   if (tab.group) groups = groups.filter((g) => tabs.some((t) => t.group === g.id));
   dropAsks(tab);
   forgetTyped(tab);
@@ -747,6 +763,7 @@ function wire(tab) {
   });
   // the page asks to be left (something typed there would go): it stays awake
   on("will-prevent-unload", () => {
+    if (tab.sent === wc) tab.sent = null;
     if (tab.closing !== wc) return;
     tab.closing = null;
     tab.asleep = null;
@@ -775,7 +792,9 @@ function wire(tab) {
   guardOurPages(wc);
   upgradeEnds(wc);
   const id = wc.id;
-  wc.once("destroyed", () => posted.delete(id));
+  let was = null; // read while it is still there
+  wc.once("close", () => { if (tab.sent !== wc) was = { nav: navOf(tab), keys: wc.isFocused() }; });
+  wc.once("destroyed", () => { posted.delete(id); blocked.delete(id); if (!tab.w.gone) within(tab.w, () => pageGone(tab, wc, was)); });
   on("did-start-navigation", (d) => {
     if (!d.isMainFrame || d.isSameDocument) return;
     keepGoing(wc, awakeFor(d.url, tab.w?.private));
@@ -1207,7 +1226,7 @@ function tabItems(tab) {
     ]),
     // Brave's tab menu: the tab in front starts one with a new tab on its right; the two can change sides
     ...(paired ? [{ label: "왼쪽·오른쪽 바꾸기", click: splitSwap }, { label: "나란히 보기 끝내기", click: unsplit }]
-      : tab === active ? [{ label: "새 탭과 나란히 보기", click: () => atOnce(() => { const t = newTab(HOME_PAGE, { after: tab }); splitWith(t, tab); select(t); }) }]
+      : tab === active ? [{ label: "새 탭과 나란히 보기", click: () => atOnce(() => { splitWith(newTab(HOME_PAGE, { after: tab }), tab); }) }]
       : [{ label: "지금 탭과 나란히 보기", click: () => { splitWith(tab); select(tab); } }]),
     { type: "separator" },
     { label: "새 창으로 옮기기", enabled: tabs.length > 1, click: () => { const priv = cur.private; if (takeTab(tab)) createWindow({ priv, tab }); } },

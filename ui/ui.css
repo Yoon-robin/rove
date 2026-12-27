@@ -27,7 +27,7 @@ button { font: inherit; }
 .tabs.more-left { -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px); mask-image: linear-gradient(90deg, transparent, #000 44px); }
 .tabs.more-right { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 44px), transparent); }
 .tabs.more-left.more-right { -webkit-mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); mask-image: linear-gradient(90deg, transparent, #000 44px, #000 calc(100% - 44px), transparent); }
-.tab { position: relative; display: flex; align-items: center; gap: 8px; flex: 0 1 220px; width: 220px; min-width: 44px; height: 30px; padding: 0 5px 0 12px; border-radius: 99px; color: var(--rk-soft); font-size: 12px; cursor: default; transition: background-color var(--rk-t-fast) ease-out; }
+.tab { position: relative; display: flex; align-items: center; gap: 8px; flex: 0 1 220px; width: 220px; min-width: 44px; height: 30px; padding: 0 5px 0 12px; border-radius: 99px; color: var(--rk-soft); font-size: 12px; cursor: default; }
 .tabs.kept .tab:not(.pinned) { flex: none; width: var(--kept); } /* ui.js keepWidths */
 .tab:hover { background: var(--rk-hover); color: var(--rk-text); }
 /* the current tab's face is a part of its own, under every tab's words, so it can travel from the

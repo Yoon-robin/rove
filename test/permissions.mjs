@@ -24,6 +24,12 @@ export default [
     const o = R.newTab(B + "/x"); await sleep(1000); ASK(o); await sleep(600); const other = MINE(o).length; const oa = MINE(o)[0]; if (oa) R.answer(oa.id, true, false); const opage = await GOT(o);
     const got = { again, page, other, opage, savedB: SAVED()[B] || null };
     return CHECK("the same site again: no bar, the same answer; another site asks for itself", again === 0 && page === "denied" && other === 1 && opage === "granted" && !got.savedB, got);` },
+  // the narrowest window, the tabs at the side: who asks and what for must still be read before 허용
+  { js: `const size = R.win.getContentSize(), t = R.newTab("http://localhost:" + SRV.address().port + "/narrow"); R.win.setContentSize(480, 320); R.setVertical(true); await sleep(1000);
+    R.asks.push({ id: 7001, kind: "site", tab: t, origin: "https://meet.example.com", host: "meet.example.com", what: ["camera", "microphone"], done: [] }); R.select(t); R.win.setContentSize(480, 321); await sleep(600);
+    const got = await R.win.webContents.executeJavaScript("(() => { const w = (id) => { const e = document.getElementById(id); return { width: e.clientWidth, cut: e.scrollWidth > e.clientWidth }; }, box = (q) => document.querySelector(q).getBoundingClientRect(); return { who: w('askWho'), what: w('askWhat'), under: box('.side').top >= box('.ask').bottom }; })()");
+    R.asks.splice(0); R.setVertical(false); R.closeTab(t); R.win.setContentSize(...size); await sleep(400);
+    return CHECK("480 wide, tabs at the side: who asks and for what, whole", !got.who.cut && !got.what.cut && got.what.width > 40 && got.under, got);` },
   { js: `R.createWindow({ priv: true }); await sleep(1500); const p = R.windows.find((w) => w.private && !w.gone); const t = p.tabs[0]; R.use(p);
     await LOAD(t, B + "/secret"); ASK(t); await sleep(600); const asks = MINE(t).length; const a = MINE(t)[0]; if (a) R.answer(a.id, true); const page = await GOT(t); await sleep(1200);
     const got = { asks, page, priv: { ...R.privGrants }, saved: Object.keys(SAVED()) };

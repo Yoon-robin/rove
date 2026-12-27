@@ -5,6 +5,7 @@
 // start; runOnce(ms) starts Rove there for that long (an extension's worker is registered in the first start).
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,7 +14,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = join(HERE, "..");
 const { default: steps, before } = await import(pathToFileURL(process.argv[2]).href);
 const home = mkdtempSync(join(tmpdir(), "rove-test-"));
-const port = 9300 + Math.floor(Math.random() * 500);
+// a port that is free: tests run side by side, and two on one random port talked to the same Rove
+const port = await new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port: p } = s.address(); s.close(() => r(p)); }); });
 // ROVE_EXE: the packaged Rove.exe instead of the repository's Electron
 // ROVE_ARG: one more switch for Electron (spell-offline.mjs: --log-net-log=…)
 const extra = process.env.ROVE_ARG ? [process.env.ROVE_ARG] : [];

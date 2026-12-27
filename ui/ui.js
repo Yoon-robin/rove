@@ -84,7 +84,7 @@ function tabEl(t) {
   return el;
 }
 // a tab group's label: a click folds and unfolds it, a right click names and colours it
-const COLORS = { grey: "회색", blue: "파랑", apricot: "살구", white: "흰색" };
+const COLORS = { grey: "연보라", blue: "보라", apricot: "살구", white: "흰색" };
 function groupEl(g, count) {
   let el = tabsEl.querySelector(`.grp[data-g="${g.id}"]`);
   if (!el) {
@@ -319,9 +319,7 @@ function drawTabs() {
   }
   if (editWanted) editGroup(editWanted);
   requestAnimationFrame(() => {
-    const first = els.find((el) => el.classList.contains("tab") && !el.classList.contains("pinned") && !el.classList.contains("folded"));
-    const narrow = !v && first && first.getBoundingClientRect().width < 96;
-    els.forEach((el) => el.classList.toggle("narrow", !!narrow));
+    markNarrow();
     // when it changes (or the list moves to the left or top), not on every redraw: a list scrolled by hand stays
     const folded = v && !!state.narrow;
     if (state.active !== shownActive || v !== shownVertical || folded !== shownFolded) showChosen();
@@ -331,6 +329,11 @@ function drawTabs() {
     markEdges();
     markSide();
   });
+}
+// tabs too thin for a name: the mark alone. Also as the window is made smaller, with nothing drawn again
+function markNarrow() {
+  const first = loose()[0], narrow = !state.vertical && !!first && first.getBoundingClientRect().width < 96;
+  for (const el of tabsEl.children) el.classList.toggle("narrow", narrow);
 }
 // tabs past an edge of the strip (it scrolls with no bar): that edge fades, so they are seen to be there
 function markEdges() {
@@ -351,7 +354,7 @@ sideList.addEventListener("scroll", markSide, { passive: true });
 new ResizeObserver(markSide).observe(sideList);
 // and when the strip narrows (the window made smaller)
 let stripWidth = 0;
-new ResizeObserver(() => { if (tabsEl.clientWidth < stripWidth) showChosen(); stripWidth = tabsEl.clientWidth; markEdges(); }).observe(tabsEl);
+new ResizeObserver(() => { markNarrow(); if (tabsEl.clientWidth < stripWidth) showChosen(); stripWidth = tabsEl.clientWidth; markEdges(); }).observe(tabsEl);
 // a plain wheel over the strip moves it sideways
 tabsEl.addEventListener("wheel", (e) => { if (state.vertical || !e.deltaY || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return; tabsEl.scrollLeft += e.deltaY; e.preventDefault(); }, { passive: false });
 // extensions' buttons past their 40% (ui.css .actions) scroll the same way, their cut edge faded;
@@ -550,7 +553,7 @@ function fillAsk(a) {
     $("askIcon").innerHTML = `<use href="icons.svg#rk-i-${a.wontBlock ? "alarm" : "plus"}"/>`;
     $("askWho").textContent = a.name;
     // the warnings first, reading every site before anything: a narrow window cuts the end of the line
-    $("askWhat").textContent = [a.allSites && "모든 사이트의 내용을 읽고 바꿀 수 있음", a.wontBlock && "광고·요청 막기는 Rove에서 안 돌아요(광고는 Rove가 막아요)", "확장 프로그램"].filter(Boolean).join(" · ");
+    $("askWhat").textContent = [a.allSites && "모든 사이트의 내용을 읽고 바꿀 수 있음", a.wontBlock && "광고·요청 막기는 작동 안 함", "확장 프로그램"].filter(Boolean).join(" · ");
     $("askNo").textContent = "취소";
     $("askNo").classList.remove("rk-btn--danger");
     $("askYes").textContent = "추가";

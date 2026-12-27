@@ -12,7 +12,7 @@ globalThis.CHECK = (name, ok, got) => (ok ? "ok   " : "FAIL ") + name + ": " + J
 export default [
   { js: H + `for (const [u, n] of [["https://a.example/", 5], ["https://b.example/x", 3], ["https://c.example/", 1]]) for (let i = 0; i < n; i++) R.history.push({ url: u, title: u, at: Date.now() - i * 3600e3 });
     R.newTab(); await sleep(1500); const d = await NT(), url = R.active.view.webContents.getURL(), addr = await ADDR();
-    return CHECK("new tab: our page, empty address, Google field, tiles by visits, six links", url === "rove://ui/newtab.html" && addr === "" && R.active.title === "새 탭" && d.q === "Google 검색 또는 주소" && d.sites.join() === "a.example,b.example,c.example" && d.links.join() === "Home,Mail,Cloud,Pass,AI,Get" && !d.priv, { url, addr, title: R.active.title, d });` },
+    return CHECK("new tab: our page, empty address, Google field, tiles by visits, six links", url === "rove://ui/newtab.html" && addr === "" && R.active.title === "새 탭" && d.q === "Google 검색 또는 주소" && d.sites.join() === "a.example,b.example,c.example" && d.links.join() === "Robin,Mail,Cloud,Pass,AI,Get" && !d.priv, { url, addr, title: R.active.title, d });` },
   { js: `await PAGE("document.getElementById('q').value = 'example.com', document.getElementById('find').requestSubmit(), 1"); await sleep(2500);
     const url = R.active.view.webContents.getURL(); return CHECK("typed and Enter: as the address bar (an address goes there)", url === "https://example.com/", url);` },
   { js: `const got = await PAGE("fetch('rove://ui/newtab.json').then((r) => r.text()).then((t) => 'read ' + t.length, (e) => 'refused')");

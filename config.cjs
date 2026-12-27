@@ -3,7 +3,7 @@
 module.exports = {
   // the new tab's links, under its sites: [name, address, icon (icons.svg rk-i-…)]
   links: [
-    ["Home", "https://home.yoonrobin.xyz/", "home"],
+    ["Robin", "https://yoonrobin.xyz/", "home"],
     ["Mail", "https://mail.yoonrobin.xyz/", "mail"],
     ["Cloud", "https://cloud.yoonrobin.xyz/", "cloud"],
     ["Pass", "https://pass.yoonrobin.xyz/", "lock"],

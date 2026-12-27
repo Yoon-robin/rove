@@ -16,8 +16,11 @@ export default [
   { js: `R.win.webContents.sendInputEvent({ type: "mouseWheel", x: 200, y: 20, deltaX: 0, deltaY: -240, canScroll: true }); await sleep(400);
     const s = await STRIP(); return CHECK("wheel moves the strip", s.left > 0, s);` },
   // the window made narrower with the last tab chosen: it must stay in view
-  { js: `R.win.setContentSize(1400, 320); await sleep(300); R.select(R.tabs[13]); await sleep(400); R.win.setContentSize(480, 320); await sleep(600);
+  { js: `R.win.setContentSize(2000, 320); await sleep(300); R.select(R.tabs[13]); await sleep(400); R.win.setContentSize(480, 320); await sleep(600);
     const s = await STRIP(); return CHECK("window narrowed: chosen tab in view", s.shown, s);` },
+  // and with nothing drawn again its × is inside it (it stood outside, over the next tab, till the next redraw)
+  { js: `const s = await R.win.webContents.executeJavaScript("(() => { const t = document.querySelector('.tab[aria-selected=\\"true\\"]'), b = t.getBoundingClientRect(), x = t.querySelector('.x').getBoundingClientRect(); return { width: Math.round(b.width), over: Math.round(x.right - b.right) }; })()");
+    return CHECK("window narrowed: the chosen tab's × inside the tab", s.width < 96 && s.over <= 0, s);` },
   { js: `R.select(R.tabs[0]); await sleep(400); R.win.webContents.sendInputEvent({ type: "mouseWheel", x: 200, y: 20, deltaX: 0, deltaY: -240, canScroll: true }); await sleep(400); return "scrolled " + (await STRIP()).left;` },
   // a redraw (a title changing) must not pull a hand-scrolled strip back
   { js: `const before = (await STRIP()).left; R.tabs[5].view.webContents.executeJavaScript("document.title = 'renamed'"); await sleep(500);

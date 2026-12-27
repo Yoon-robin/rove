@@ -171,7 +171,7 @@ function drawPeek() {
 }
 
 // ---- a tab group: its name and colour (its label right-clicked, or just made) ----------
-const COLORS = { grey: "회색", blue: "파랑", apricot: "살구", white: "흰색" };
+const COLORS = { grey: "연보라", blue: "보라", apricot: "살구", white: "흰색" };
 function drawGroup() {
   const g = (state.groups || []).find((x) => x.id === open.id);
   if (!g) { shut(); return; }
@@ -225,7 +225,7 @@ function drawSplitDrag() {
 // (the strip still holds the pointer and sends the drop; if a release lands here, it is sent here)
 function drawSplitDrop() {
   const f = state.frame || { top: 84, left: 0 }, { side, id, was } = open;
-  paint(`<div class="scrim splitdrop"><div class="half ${side === "left" ? "l" : "r"}"><span>여기에 놓으면 나란히 보기</span></div></div>`);
+  paint(`<div class="scrim splitdrop"><div class="half ${side === "left" ? "l" : "r"}"><span>나란히 보기</span></div></div>`);
   Object.assign(root.firstChild.style, { top: `${f.top}px`, left: `${f.left}px` }); // the page's area (no inline style: CSP)
   root.firstChild.addEventListener("mouseup", () => { rove.send("rove:split-drop", id, side, was); shut(); }, { once: true });
 }
@@ -436,7 +436,7 @@ async function drawPass() {
   if (p.state === "none" && psecond) {
     body = `<form class="pf" data-form="second">
       <input class="rk-input rk-num" id="pc" inputmode="numeric" autocomplete="one-time-code" placeholder="${psecond.providers.includes(0) ? "인증 앱 코드" : "메일로 받은 코드"}" spellcheck="false">
-      <div class="row"><button class="rk-btn rk-btn--small" type="button" data-back>뒤로</button><button class="rk-btn rk-btn--primary"${busy}>${pbusy ? "확인 중" : "확인"}</button></div>${msg}</form>`;
+      <div class="row"><button class="rk-btn" type="button" data-back>뒤로</button><button class="rk-btn rk-btn--primary"${busy}>${pbusy ? "확인 중" : "확인"}</button></div>${msg}</form>`;
   } else if (p.state === "none") {
     body = `<form class="pf" data-form="login">
       <input class="rk-input" id="pe" type="email" placeholder="메일" spellcheck="false" autocomplete="off" value="${esc(p.email || "")}">
@@ -445,12 +445,12 @@ async function drawPass() {
   } else if (p.state === "locked") {
     body = `<form class="pf" data-form="unlock">
       <input class="rk-input" id="pp" type="password" placeholder="마스터 비밀번호" autocomplete="off">
-      <div class="row"><button class="rk-btn rk-btn--small" type="button" data-logout>로그아웃</button><button class="rk-btn rk-btn--primary"${busy}>${pbusy ? "여는 중" : "잠금 해제"}</button></div>${msg}</form>`;
+      <div class="row"><button class="rk-btn" type="button" data-logout>로그아웃</button><button class="rk-btn rk-btn--primary"${busy}>${pbusy ? "여는 중" : "잠금 해제"}</button></div>${msg}</form>`;
   } else if (pagain) {
     body = `<form class="pf" data-form="again">
       <p class="who">${icon("lock")}<b>${esc(pagain.name)}</b></p>
       <input class="rk-input" id="pp" type="password" placeholder="마스터 비밀번호" autocomplete="off" aria-label="${esc(pagain.name)} · 마스터 비밀번호">
-      <div class="row"><button class="rk-btn rk-btn--small" type="button" data-back>취소</button><button class="rk-btn rk-btn--primary"${busy}>${pbusy ? "확인 중" : pagain.what === "fill" ? "채우기" : "복사"}</button></div>${msg}</form>`;
+      <div class="row"><button class="rk-btn" type="button" data-back>취소</button><button class="rk-btn rk-btn--primary"${busy}>${pbusy ? "확인 중" : pagain.what === "fill" ? "채우기" : "복사"}</button></div>${msg}</form>`;
   } else if (pview === "codes") {
     const row = (c) => `<button type="button" class="code${c.left <= 7 && !c.bad ? " soon" : ""}" data-id="${esc(c.id)}"${c.bad ? " disabled" : ` aria-label="${esc(codeLabel(c))}"`}><div class="w"><b>${esc(c.name || c.host)}</b><small>${esc(c.bad ? "인증 키가 올바르지 않아요" : c.username || c.host)}</small></div>
       <span class="v" data-code="${esc(c.code)}">${c.ask ? icon("lock") : otp(c)}</span>
@@ -817,10 +817,11 @@ async function drawDrawer() {
         : d.state === "cancelled" ? "취소함"
         : d.resumable ? `멈춤 · ${size(d.received)}${d.total ? ` / ${size(d.total)}` : ""}` : "멈춤";
       const meter = going && d.total && !d.asking ? `<span class="rk-meter"><i data-p="${Math.round((d.received / d.total) * 100)}"></i></span>` : "";
-      // only a finished one has a file to show; a cancelled, stopped or deleted one says so by its mark
-      // and can come down again (Chrome's 다시 시도)
+      // only a finished one has a file to show; a cancelled, stopped or deleted one says so in its line, its
+      // kind's mark gone faint (a × there read as a button), and can come down again (Chrome's 다시 시도)
       const done = d.state === "completed" && !d.gone;
-      const mark = going || done ? kindOf(d.name) : d.state === "cancelled" || d.gone ? "close" : "alarm";
+      const lost = d.state === "cancelled" || d.gone;
+      const mark = going || done || lost ? kindOf(d.name) : "alarm";
       const againLabel = d.resumable ? "이어 받기" : "다시 받기";
       const again = /^https?:/i.test(d.url || "") ? `<button class="btn hover" data-retry="${d.id}" aria-label="${againLabel}" title="${againLabel}">${icon("refresh")}</button>` : "";
       // one waiting for a yes: the same 버리기·받기 as the ask bar, which this drawer covers
@@ -828,7 +829,7 @@ async function drawDrawer() {
         : going ? `<button class="btn" data-cancel="${d.id}" aria-label="취소" title="취소">${icon("close")}</button>`
         : done ? `<button class="btn hover" data-show="${d.id}" aria-label="폴더에서 보기" title="폴더에서 보기">${icon("out")}</button>` : again;
       // only a finished file opens; the others are not buttons (their 다시 받기 is)
-      body += `<div class="item" data-dl="${d.id}"${done ? ' role="button" tabindex="0"' : ""}>${icon(mark)}<div class="w"><b title="${esc(d.name)}">${esc(d.name)}</b><small class="${d.state === "interrupted" ? "alarm" : ""}">${line}</small>${meter}</div>${act}</div>`;
+      body += `<div class="item${lost ? " lost" : ""}" data-dl="${d.id}"${done ? ' role="button" tabindex="0"' : ""}>${icon(mark)}<div class="w"><b title="${esc(d.name)}">${esc(d.name)}</b><small class="${d.state === "interrupted" ? "alarm" : ""}">${line}</small>${meter}</div>${act}</div>`;
     }
   }
   // a search that found nothing says so (as tab find and RobinPass do), not that there is nothing at all

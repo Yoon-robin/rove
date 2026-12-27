@@ -14,7 +14,7 @@ export default [
     A.view.webContents.forcefullyCrashRenderer(); await sleep(1500); const got = await TAB(0);
     return CHECK("stopped tab behind: the alarm mark and 멈춤 on its strip", got.crashed && got.mark === "alarm" && /멈춤/.test(got.tip), got);` },
   { js: `R.select(A); await sleep(700); const got = await R.win.webContents.executeJavaScript("(() => { const g = document.getElementById('gone'); const b = g.querySelector('b'); return { shown: !g.hidden, x: Math.round(b.getBoundingClientRect().x), size: getComputedStyle(b).fontSize, btnX: Math.round(g.querySelector('button').getBoundingClientRect().x) }; })()");
-    return CHECK("chosen: the stopped page's words from one left edge (420 at 1280, as the error page), 18px", got.shown && got.x === 420 && got.btnX === 420 && got.size === "18px", got);` },
+    return CHECK("chosen: the stopped page's words from one left edge (444 at 1280, as the error page), 18px", got.shown && got.x === 444 && got.btnX === 444 && got.size === "18px", got);` },
   { js: `R.win.webContents.executeJavaScript("document.getElementById('revive').click()"); await sleep(1500); const got = await TAB(0);
     return CHECK("brought back: its own mark again", !got.crashed && got.mark !== "alarm" && !/멈춤/.test(got.tip), got);` },
   { js: `SRV.closeAllConnections?.(); SRV.close(); return 1;` },

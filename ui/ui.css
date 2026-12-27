@@ -102,7 +102,7 @@ body.full .side { display: none; }
 .sidenew { display: flex; align-items: center; gap: 10px; flex: none; height: 34px; margin: 8px 6px 6px; padding: 0 10px; border: 0; border-radius: var(--rk-r); background: none; color: var(--rk-soft); font: inherit; font-size: 12px; cursor: pointer; transition: background-color var(--rk-t-fast) ease-out, color var(--rk-t-fast) ease-out; }
 .sidenew:hover { background: var(--rk-hover); color: var(--rk-head); }
 .sidenew .rk-ico { width: 15px; height: 15px; }
-.sidelist { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rk-scroll) transparent; }
+.sidelist { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; }
 .side .tabs { flex-direction: row; flex-wrap: wrap; align-items: stretch; align-content: flex-start; gap: 2px; height: auto; padding: 0 6px 8px; overflow: visible; }
 .side .tab { flex: 1 0 100%; width: auto; min-width: 0; height: 34px; }
 .side.peek .tab[aria-selected="true"] { background: var(--rk-chosen); }
@@ -193,6 +193,19 @@ body.full .side { display: none; }
 .ask .btn { width: 28px; height: 28px; }
 .ask .btn .rk-ico { width: 14px; height: 14px; }
 .ask.warn > .rk-ico { color: var(--rk-alarm-text); }
+/* a narrow window: who asks over what is asked, so neither is cut to a letter */
+@media (max-width: 640px) {
+  .ask { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; align-content: center; gap: 0 6px; padding-left: 12px; font-size: 12px; line-height: 16px; }
+  .ask > :not(b, span) { grid-row: 1 / 3; }
+  .ask b { grid-area: 1 / 2; max-width: none; align-self: end; }
+  .ask span { grid-area: 2 / 2; align-self: start; }
+  .ask .rk-btn { min-width: 48px; }
+  /* tabs at the side: the question has the whole width, the list starts under it */
+  body.vertical .ask { margin-left: 0; }
+  body.vertical:has(.ask:not([hidden])) .side { top: 88px; }
+  /* tabs at the side: the window's own buttons are in this row too, and the address was cut to three letters (Alt+Home and F9 stay) */
+  body.vertical :is(#home, #forward:disabled, #read) { display: none; }
+}
 
 /* ---- the find row: under the toolbar while open */
 .find { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px 0 18px; background: var(--rk-page); }
@@ -205,13 +218,23 @@ body.full .side { display: none; }
 
 /* ---- a page whose renderer died (its view is taken away, this shows) */
 /* the same column as the page Rove could not open (main.cjs errorPage): words from one left edge, a little above the middle */
-.gone { position: fixed; inset: 84px 0 0 0; display: grid; grid-template-columns: min(440px, 100%); place-content: center; justify-items: start; gap: 16px; box-sizing: border-box; padding: 24px 24px calc(24px + 12vh); background: var(--rk-page); color: var(--rk-head); }
+.gone { position: fixed; inset: 84px 0 0 0; display: grid; grid-template-columns: min(392px, 100%); place-content: center; justify-items: start; gap: 16px; box-sizing: border-box; padding: 24px 24px calc(24px + 12vh); background: var(--rk-page); color: var(--rk-head); }
 .gone b { font-size: 18px; font-weight: 650; line-height: 1.4; }
 .tab.crashed .ic { color: var(--rk-soft); }
 .gone[hidden] { display: none; }
 
 /* ---- the overlay: see-through, only what is open is drawn */
 body.overlay { overflow: hidden; background: transparent; user-select: none; }
+/* the scroll bars in our boxes: a bar alone, no arrows and clear of the round corners (Windows' own has both).
+   Forced colours keep Windows' own */
+@media (forced-colors: none) {
+  .sidelist, .pop.menu, .tabfind .list, .pass .list, .share .grid, .drawer .list { scrollbar-color: auto; }
+  :is(.sidelist, .pop.menu, .tabfind .list, .pass .list, .share .grid, .drawer .list)::-webkit-scrollbar { width: 10px; }
+  :is(.sidelist, .pop.menu, .tabfind .list, .pass .list, .share .grid, .drawer .list)::-webkit-scrollbar-track { background: none; }
+  .pop.menu::-webkit-scrollbar-track { margin: 18px 0; }
+  :is(.sidelist, .pop.menu, .tabfind .list, .pass .list, .share .grid, .drawer .list)::-webkit-scrollbar-thumb { min-height: 32px; border: 3px solid transparent; border-radius: 99px; background: rgb(245 245 247 / 28%) padding-box; }
+  :is(.sidelist, .pop.menu, .tabfind .list, .pass .list, .share .grid, .drawer .list)::-webkit-scrollbar-thumb:hover { background-color: rgb(245 245 247 / 55%); }
+}
 .scrim { position: fixed; inset: 0; }
 .pop { position: fixed; }
 .rk-menu { padding: 8px; box-shadow: var(--shade); }
@@ -219,7 +242,7 @@ body.overlay { overflow: hidden; background: transparent; user-select: none; }
 .rk-menu__item:hover, .rk-menu__item:focus-visible { background: var(--rk-control); }
 /* a short window: the menu scrolls instead of running off the bottom (its last rows were out of reach) */
 /* under the toolbar, as the site and RobinPass boxes are: at 42px it covered ≡ itself, and pressing ≡ again to close it hit "새 탭" */
-.pop.menu { top: 82px; right: 8px; width: 248px; max-height: calc(100vh - 90px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rk-scroll) transparent; }
+.pop.menu { top: 82px; right: 8px; width: 248px; max-height: calc(100vh - 90px); overflow-y: auto; overscroll-behavior: contain; }
 body.vertical .pop.menu { top: 46px; max-height: calc(100vh - 54px); }
 body.vertical .pop.tabfind { top: 48px; }
 /* a tab group: its name, its colour, and what can be done with it */
@@ -239,7 +262,7 @@ body.vertical .pop.tabfind { top: 48px; }
 .zoomrow .btn.full::before { content: ""; position: absolute; left: -7px; top: 6px; bottom: 6px; width: 1px; background: var(--rk-hud-line); }
 .menu .key, .menu .now { margin-left: auto; padding-left: 12px; color: var(--rk-faint); font-size: 12px; white-space: nowrap; }
 .pop.keys { width: 280px; outline: 0; }
-.keys .rk-label:first-child, .settings .rk-label:first-child { margin-top: 4px; }
+.keys .rk-label:first-child, .settings .rk-label:first-child { margin-top: 8px; }
 .settings [data-do="engine"] .now { padding-right: 2px; }
 .settings [data-do="engine"] .now + .rk-ico { width: 14px; height: 14px; color: var(--rk-faint); }
 .search .pick .rk-ico { margin-left: auto; color: var(--rk-accent); }
@@ -259,7 +282,7 @@ body.vertical .pop.tabfind { top: 48px; }
 .pop.tabfind { top: 42px; left: 8px; display: flex; flex-direction: column; width: min(420px, calc(100vw - 16px)); max-height: min(520px, calc(100vh - 56px)); padding: 0; }
 .tabfind .search { padding: 10px 10px 4px; }
 .tabfind .search .rk-input { min-height: 32px; font-size: 13px; }
-.tabfind .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 8px; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rk-scroll) transparent; }
+.tabfind .list { flex: 1; min-height: 0; overflow-y: auto; padding: 0 0 8px; overscroll-behavior: contain; }
 .tabfind .rk-label { margin: 10px 0 4px; padding: 0 16px; }
 .tabfind .item { display: flex; align-items: center; gap: 10px; min-height: 40px; margin: 0 6px; padding: 0 4px 0 10px; border-radius: var(--rk-r); color: var(--rk-text); cursor: default; }
 .tabfind .item.sel, .tabfind .item:hover { background: var(--rk-hover); color: var(--rk-head); }
@@ -289,7 +312,7 @@ body.vertical .pop.tabfind { top: 48px; }
 .splitdrop .half { position: absolute; top: 8px; bottom: 8px; width: calc(50% - 10px); display: grid; place-items: center; border: 2px solid var(--rk-accent); border-radius: var(--rk-r-card); background: var(--rk-accent-soft); }
 .splitdrop .half.l { left: 8px; }
 .splitdrop .half.r { right: 8px; }
-.splitdrop .half span { padding: 6px 12px; border-radius: var(--rk-r-chip); background: var(--rk-hud); color: var(--rk-head); font-size: 13px; font-weight: var(--rk-w-strong); }
+.splitdrop .half span { padding: 7px 16px; border-radius: 99px; background: var(--rk-hud); color: var(--rk-head); font-size: 13px; font-weight: var(--rk-w-strong); }
 #read.on .rk-ico { color: var(--rk-accent); fill: none; }
 
 /* RobinPass: under the key in the address bar */
@@ -311,7 +334,7 @@ body.vertical .pop.tabfind { top: 48px; }
 .pass > .msg { padding: 8px 14px 10px; }
 .pass .search { padding: 10px 10px 2px; }
 .pass .search .rk-input { min-height: 32px; font-size: 13px; }
-.pass .list { max-height: 330px; overflow-y: auto; padding: 0 0 8px; scrollbar-width: thin; scrollbar-color: var(--rk-scroll) transparent; }
+.pass .list { max-height: 330px; overflow-y: auto; padding: 0 0 8px; }
 .pass .rk-label { margin: 10px 0 4px; padding: 0 16px; }
 .pass .item { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0 6px; padding: 0 4px 0 10px; border-radius: var(--rk-r); color: var(--rk-text); }
 .pass .item.fill { cursor: pointer; }
@@ -362,8 +385,8 @@ body.vertical .pop.tabfind { top: 48px; }
 .share header b { color: var(--rk-head); font-size: 14px; font-weight: var(--rk-w-strong); }
 .share header small { color: var(--rk-faint); font-size: 12px; }
 .share .from { padding: 12px 16px 4px; }
-.share .from .rk-tab .rk-num { margin-left: 4px; color: var(--rk-faint); font-weight: var(--rk-w); }
-.share .grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); align-content: start; gap: 10px; padding: 10px 16px 14px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--rk-scroll) transparent; }
+.share .from .rk-tab .rk-num { margin-left: 4px; color: inherit; opacity: 0.65; font-weight: var(--rk-w); }
+.share .grid { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(196px, 1fr)); align-content: start; gap: 10px; padding: 10px 16px 14px; overflow-y: auto; overscroll-behavior: contain; }
 .share .grid .rk-empty { grid-column: 1 / -1; }
 .share .src { display: grid; gap: 6px; padding: 6px 6px 8px; border: 0; border-radius: var(--rk-r); background: none; box-shadow: inset 0 0 0 1px var(--rk-hud-line); color: var(--rk-text); font: inherit; text-align: left; cursor: pointer; transition: background-color var(--rk-t-fast) ease-out, box-shadow var(--rk-t-fast) ease-out; }
 .share .src:hover { background: var(--rk-hover); }
@@ -407,7 +430,7 @@ body.vertical .pop.tabfind { top: 48px; }
 .drawer header .rk-tab { padding: 0 9px; white-space: nowrap; }
 .drawer .search { padding: 10px 12px 2px; }
 .drawer .search .rk-input { min-height: 32px; font-size: 13px; }
-.drawer .list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 10px; scrollbar-width: thin; scrollbar-color: var(--rk-scroll) transparent; }
+.drawer .list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 0 10px; }
 .drawer .rk-label { margin: 14px 0 4px; padding: 0 18px; }
 .drawer .item { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0 8px; padding: 0 6px 0 10px; border-radius: var(--rk-r); color: var(--rk-text); cursor: default; content-visibility: auto; contain-intrinsic-height: auto 44px; } /* a long list draws the rows in sight: the tabs share this process */
 .drawer .item:hover, .drawer .item:focus-visible { background: var(--rk-hover); color: var(--rk-head); }
@@ -429,6 +452,8 @@ body.vertical .pop.tabfind { top: 48px; }
 .drawer .item .btn .rk-ico { width: 14px; height: 14px; }
 .drawer .item:not(:hover):not(:focus-within) .btn.hover { opacity: 0; }
 .drawer .item .rk-meter { margin-top: 5px; }
+.drawer .item:has(.rk-meter) { padding-block: 6px 8px; }
+.drawer .item.lost > .rk-ico { opacity: 0.5; } .drawer .item.lost b { color: var(--rk-soft); }
 .drawer footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 12px 14px 14px; }
 /* a note that wraps breaks between words (keep-all), so no lone 요 drops to its own line */
 .drawer footer span { margin-right: auto; color: var(--rk-text); font-size: 13px; word-break: keep-all; text-wrap: pretty; }

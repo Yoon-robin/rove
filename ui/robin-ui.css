@@ -38,20 +38,20 @@
   --rk-ring: #8b78f8;
   /* what an indicator says */
   --rk-plain: #cdc0fb;
-  --rk-note: #c27463;
+  --rk-note: #f2b49b;
   --rk-alarm: #c02440;
   --rk-alarm-text: #ff5a6a;
   --rk-alarm-soft: rgb(213 34 54 / 12%);
   /* parts */
-  --rk-switch-off: #000000;
-  --rk-switch-knob: #798895;
+  --rk-switch-off: #62626b;
+  --rk-switch-knob: #ffffff;
   --rk-knob: #ffffff;
   --rk-hud: #18181b;
   --rk-hud-line: #ffffff14;
   --rk-hud-shadow: 0 0 14px rgb(0 0 0 / 60%);
   --rk-chip-line: #ffffff14;
   --rk-chip-face: rgb(255 255 255 / 5%);
-  --rk-window-shadow: 0 0 0 1px #17191b, 0 18px 60px rgb(0 0 0 / 55%);
+  --rk-window-shadow: 0 0 0 1px #ffffff14, 0 18px 60px rgb(0 0 0 / 55%);
   --rk-backdrop: rgb(0 0 0 / 55%);
   --rk-tile: #18181b;
   --rk-mark: #000000;

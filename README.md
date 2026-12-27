@@ -57,6 +57,7 @@ npm run build          # out/Rove-win32-x64/Rove.exe (약 360MB)
 | `test/drive.mjs` | 시험 드라이버 |
 | `test/setup-flow.mjs` | 설치 창 전체(받기·확인·지우기)를 만들어 낸 릴리스로 임시 폴더에서 시험 |
 | `tools/bench.mjs` | 켜는 시간·메모리·손맛 재기(다른 버전·Brave와 번갈아) |
+| `tools/look.mjs` | 모든 화면을 상태마다 그림으로 찍기(디자인을 바꾼 뒤 봄) |
 | `test/pass-account.cjs` | 시험용 Vaultwarden(https://localhost)에 임시 계정과 항목 둘 만들기(`codes`면 인증 코드 시험용 셋 더) |
 
 - 페이지는 `persist:rove` 세션, 샌드박스. preload는 두 확장 라이브러리의 것뿐이에요(확장의 쪽과 콘텐츠 스크립트에 chrome.* API, chromewebstore.google.com에만 설치 API). `rove://`는 기본 세션에만 있어서 페이지에서는 못 열어요.

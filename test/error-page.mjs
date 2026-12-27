@@ -4,7 +4,7 @@
 // .invalid name (never looked up outside) — no network. Each line prints ok or FAIL.
 const H = `globalThis.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 globalThis.CHECK = (name, ok, got) => (ok ? "ok   " : "FAIL ") + name + ": " + JSON.stringify(got);
-globalThis.OPEN = async (url) => { R.go(url); await sleep(2500); return R.active.view.webContents.executeJavaScript("(() => { const b = document.querySelector('.b'); return { say: b ? b.querySelector('p').textContent : document.body.innerText.slice(0, 80), code: b ? b.querySelector('code').textContent : '', x: b ? Math.round(b.getBoundingClientRect().x) : -1 }; })()"); };
+globalThis.OPEN = async (url) => { R.go(url); await sleep(2500); return R.active.view.webContents.executeJavaScript("(() => { const b = document.querySelector('.b'); return { say: b ? b.querySelector('p').textContent : document.body.innerText.slice(0, 80), code: b ? b.querySelector('small').textContent : '', x: b ? Math.round(b.getBoundingClientRect().x) : -1 }; })()"); };
 const s = process.mainModule.require("node:http").createServer(); await new Promise((r) => s.listen(0, "127.0.0.1", r));
 globalThis.FREE = s.address().port; await new Promise((r) => s.close(r));
 globalThis.XS = [];`;

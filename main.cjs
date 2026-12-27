@@ -576,6 +576,28 @@ function record(url, title) {
   save("history.json", history);
 }
 
+// each page's icon in its tab, for when it comes back
+const ICONS_KEPT = 60;
+function keepIcon(tab, url = tab.url, icon = tab.favicon) {
+  tab.icons ??= new Map();
+  tab.icons.delete(url);
+  if (icon) tab.icons.set(url, icon);
+  if (tab.icons.size > ICONS_KEPT) tab.icons.delete(tab.icons.keys().next().value);
+}
+
+// our letters for a page drawn as data: (it can load nothing of ours): the parts of Pretendard its words need
+let faces = null;
+function lettersOf(text) {
+  const dir = join(__dirname, "ui", "fonts");
+  try {
+    faces ??= [...readFileSync(join(dir, "pretendard.css"), "utf8").matchAll(/url\(['"]?([^'")]+)['"]?\)[^}]*?unicode-range:\s*([^;}]+)/g)]
+      .map(([, src, ranges]) => ({ src, ranges, spans: ranges.split(",").map((r) => { const [a, b] = r.trim().slice(2).split("-"); return [parseInt(a, 16), parseInt(b || a, 16)]; }) }));
+    const codes = [...new Set(text)].map((c) => c.codePointAt(0));
+    return faces.filter((f) => codes.some((c) => f.spans.some(([a, b]) => c >= a && c <= b)))
+      .map((f) => `@font-face{font-family:"Pretendard Variable";font-weight:45 920;src:url(data:font/woff2;base64,${readFileSync(join(dir, f.src)).toString("base64")}) format("woff2");unicode-range:${f.ranges.trim()}}`).join("");
+  } catch (e) { log(`오류 화면 글꼴 못 읽음: ${e.message}`); return ""; }
+}
+
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function errorPage(url, code, what) {
   let host = url;
@@ -586,11 +608,11 @@ function errorPage(url, code, what) {
   const why = { [-105]: `${host} 주소를 찾지 못했어요.`, [-106]: "인터넷 연결이 끊겼어요.", [-102]: `${host}에서 연결을 거부했어요.`, [-101]: `${host} 연결이 도중에 끊겼어요.`, [-312]: "브라우저가 막아 두는 포트라 열지 않았어요.", [-6]: "파일을 찾지 못했어요." };
   const body = why[code] || (code <= -200 && code > -300 ? `${host}의 인증서를 믿을 수 없어 열지 않았어요.` : `${host}에서 답이 없어요.`);
   return `<!doctype html><meta charset="utf-8"><title>${esc(host)}</title><meta name="color-scheme" content="dark">
-<style>html,body{margin:0;height:100%;background:#000;color:#f5f5f7;font:500 14px/1.6 "Pretendard Variable",Pretendard,"Segoe UI","Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:break-word}
-body{display:grid;place-items:center}.b{width:min(440px,100%);box-sizing:border-box;padding:24px;margin-bottom:12vh}h1{margin:0 0 6px;font-size:18px;font-weight:650;color:#f5f5f7}
-p{margin:0;color:#b1b1b3}code{display:block;margin:14px 0 18px;font:12px Consolas,monospace;color:#8f8f94;word-break:break-all}
-a{display:inline-flex;align-items:center;height:32px;padding:0 14px;border-radius:99px;background:#d8d1fb;color:#0c0c0d;text-decoration:none;font-weight:550}
-a:hover{background:#e6e1fd}</style><div class="b"><h1>${head}</h1><p>${esc(body)}</p><code>${esc(what)} (${code})</code><a href="${esc(url)}">다시 시도</a></div>`;
+<style>${lettersOf(head + body + host + "다시 시도")}html,body{margin:0;height:100%;background:#000;color:#f5f5f7;font:500 14px/1.6 "Pretendard Variable",Pretendard,"Segoe UI","Malgun Gothic",sans-serif;word-break:keep-all;overflow-wrap:break-word}
+body{display:grid;place-items:center}.b{width:min(440px,100%);box-sizing:border-box;padding:24px;margin-bottom:12vh}h1{margin:0 0 6px;font-size:18px;font-weight:650;line-height:1.4;color:#f5f5f7}
+p{margin:0;color:#b1b1b3}small{display:block;margin:4px 0 20px;font-size:12px;color:#8f8f94;word-break:break-all}
+a{display:inline-flex;align-items:center;height:36px;padding:0 14px;border-radius:99px;background:linear-gradient(0deg,#ffffff40,#ffffffbf),linear-gradient(92deg,#a595f7,#d9d9d900 99.53%),#fff;color:#0c0c0d;text-decoration:none;font-weight:550}
+a:hover{filter:brightness(1.05)}a:focus-visible{outline:2px solid #8b78f8;outline-offset:2px}</style><div class="b"><h1>${head}</h1><p>${esc(body)}</p><small>${esc(what)} (${code})</small><a href="${esc(url)}">다시 시도</a></div>`;
 }
 
 // the extensions take every tab they are given as the chosen one and ask Rove to choose it (a tab
@@ -689,7 +711,8 @@ function wire(tab) {
     if (!own() || url.startsWith("data:")) return;
     const moved = hostOf(url) !== hostOf(tab.url);
     tab.url = url;
-    tab.favicon = null;
+    // a page brought back whole (Back) does not say its icon again: the one it said before
+    tab.favicon = tab.icons?.get(url) || null;
     tab.awake = false;
     tab.title = wc.getTitle(); // a page with no title of its own: its address, not the page before's
     record(url, wc.getTitle());
@@ -698,7 +721,7 @@ function wire(tab) {
     passOffer(tab);
     tell();
   });
-  on("did-navigate-in-page", (e, url, isMainFrame) => { if (!own() || !isMainFrame) return; tab.url = url; record(url, wc.getTitle()); tell(); });
+  on("did-navigate-in-page", (e, url, isMainFrame) => { if (!own() || !isMainFrame) return; tab.url = url; keepIcon(tab); record(url, wc.getTitle()); tell(); });
   on("page-title-updated", (e, title) => {
     if (!own()) return;
     tab.title = title || tab.title;
@@ -706,7 +729,7 @@ function wire(tab) {
     if (last && last.url === tab.url && !tab.w?.private) { last.title = title; save("history.json", history); }
     tell();
   });
-  on("page-favicon-updated", (e, icons) => { if (!own()) return; const at = hostOf(tab.url); iconOf(wc.session, icons.find((u) => /^https?:|^data:image\//.test(u)) || null).then((d) => { if (own() && hostOf(tab.url) === at) { tab.favicon = d; tell(); if (d && !tab.w.private && d.length < 20000 && siteIcons[at] !== d) { siteIcons[at] = d; keepIcons(); } } }); });
+  on("page-favicon-updated", (e, icons) => { if (!own()) return; const page = tab.url, at = hostOf(page); iconOf(wc.session, icons.find((u) => /^https?:|^data:image\//.test(u)) || null).then((d) => { if (own() && hostOf(tab.url) === at) { tab.favicon = d; keepIcon(tab, page, d); tell(); if (d && !tab.w.private && d.length < 20000 && siteIcons[at] !== d) { siteIcons[at] = d; keepIcons(); } } }); });
   on("did-fail-load", (e, code, what, url, isMainFrame) => {
     // an https first that failed: the http page instead of an error page
     if (isMainFrame && httpFallBack(wc, code === -3 ? "ok" : false)) return;
@@ -783,7 +806,7 @@ function pin(tab) {
 // Folded, its tabs are not shown in the strip (the one in front is never in a
 // folded group: folding moves to another tab, selecting one unfolds it).
 const COLORS = ["grey", "blue", "apricot", "white"];
-const COLOR_NAMES = { grey: "회색", blue: "파랑", apricot: "살구", white: "흰색" };
+const COLOR_NAMES = { grey: "연보라", blue: "보라", apricot: "살구", white: "흰색" };
 let groups = []; // { id, name, color, collapsed }
 let nextGroup = 1;
 const groupOf = (id) => (id ? groups.find((g) => g.id === id) || null : null);
@@ -3270,18 +3293,18 @@ function testHooks() {
   const { BrowserWindow: W } = require("electron");
   async function shot(out) {
     const { w, h } = bounds();
-    const parts = [{ img: await win.webContents.capturePage(), x: 0, y: 0 }];
+    const parts = [{ img: await win.webContents.capturePage(), x: 0, y: 0, w }];
     for (const t of tabs) {
       if (t.crashed || !t.view.getVisible()) continue;
       const b = t.view.getBounds();
-      parts.push({ img: await t.view.webContents.capturePage(), x: b.x, y: b.y });
+      parts.push({ img: await t.view.webContents.capturePage(), x: b.x, y: b.y, w: b.width });
     }
     if (overlayOn) {
       const b = overlay.getBounds();
-      parts.push({ img: await overlay.webContents.capturePage(), x: b.x, y: b.y });
+      parts.push({ img: await overlay.webContents.capturePage(), x: b.x, y: b.y, w: b.width });
     }
     const html = `<body style="margin:0;width:${w}px;height:${h}px;position:relative;overflow:hidden;background:#000">` +
-      parts.map((p) => `<img style="position:absolute;left:${p.x}px;top:${p.y}px;width:${p.img.getSize().width}px" src="${p.img.toDataURL()}">`).join("") + "</body>";
+      parts.map((p) => `<img style="position:absolute;left:${p.x}px;top:${p.y}px;width:${p.w}px" src="${p.img.toDataURL()}">`).join("") + "</body>";
     const c = new W({ show: false, width: w, height: h, useContentSize: true, webPreferences: { offscreen: false, sandbox: true } });
     await c.loadURL("data:text/html;charset=utf-8," + encodeURIComponent(html));
     await new Promise((r) => setTimeout(r, 150));

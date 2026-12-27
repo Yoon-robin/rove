@@ -49,12 +49,13 @@ npm run build          # out/Rove-win32-x64/Rove.exe (약 360MB)
 | `tools/lists.cjs` | 광고·추적 목록 → `lists.bin` (저장소에서 시험하려면 `node tools/lists.cjs` 한 번) |
 | `preload.cjs` | 우리 화면 둘에만: `rove.send/ask/on`, 이름이 `rove:`로 시작하는 것만 |
 | `ui/index.html`·`ui.js` | 위쪽: 탭 줄, 도구 줄, 묻기 띠, 찾기 줄 |
-| `ui/overlay.html`·`overlay.js` | 페이지 위 투명한 층: 메뉴(광고 막기 스위치), 주소 추천, 서랍(방문 기록·즐겨찾기·내려받기·사이트 권한), RobinPass, 사이트 정보, 화면 공유 고르기 |
+| `ui/overlay.html`·`overlay.js` | 페이지 위 투명한 층(창 화면이 `window.open`으로 열어 한 프로세스를 같이 씀): 메뉴(광고 막기 스위치), 주소 추천, 서랍(방문 기록·즐겨찾기·내려받기·사이트 권한), RobinPass, 사이트 정보, 화면 공유 고르기 |
 | `ui/robin-ui.css`·`icons.svg` | robin 브랜드 키트(Mercury)의 CSS와 아이콘 |
 | `ui/fonts/` | Pretendard(SIL OFL 1.1, `LICENSE.txt`) |
 | `setup/` | 설치 창 `RoveSetup.exe`(C# WPF, Windows에 들어 있는 .NET Framework 4 컴파일러로 `node setup/build.cjs`, 글꼴은 `python setup/font.py`): 최신 GitHub 릴리스를 받아 `%LOCALAPPDATA%\Rove`에 넣고 바로가기를 만듦, 관리자 권한 없음. `--uninstall`이면 지우기 창(설치된 앱의 제거가 `current\RoveSetup.exe --uninstall`을 엶) |
 | `install.cmd` | 같은 설치를 창 없이(명령 창) |
 | `test/drive.mjs` | 시험 드라이버 |
+| `tools/bench.mjs` | 켜는 시간·메모리·손맛 재기(다른 버전·Brave와 번갈아) |
 | `test/pass-account.cjs` | 시험용 Vaultwarden(https://localhost)에 임시 계정과 항목 둘 만들기(`codes`면 인증 코드 시험용 셋 더) |
 
 - 페이지는 `persist:rove` 세션, 샌드박스. preload는 두 확장 라이브러리의 것뿐이에요(확장의 쪽과 콘텐츠 스크립트에 chrome.* API, chromewebstore.google.com에만 설치 API). `rove://`는 기본 세션에만 있어서 페이지에서는 못 열어요.

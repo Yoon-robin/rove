@@ -3,9 +3,11 @@
 // under out/, tools/bench-shell (Chromium alone) or Brave. Each start is hidden, silent and has a
 // profile of its own that goes afterwards. Every value is kept in out/bench/; a step that did not do
 // what it should (a tab that never loaded) stops the run instead of counting.
+// An older commit under out/ needs what git leaves out (lists.bin, bounce.json, actions.preload.cjs,
+// dictionaries/) and readability/ with Readability*.js: without them it does less and looks lighter.
 import { spawn, execFile } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { cpus, tmpdir, freemem } from "node:os";
 import { join, dirname, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -38,7 +40,7 @@ async function connect(address) {
   await new Promise((r, no) => { ws.onopen = r; ws.onerror = no; });
   let id = 0;
   ws.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); waiting.delete(d.id); };
-  const call = (method, params = {}) => new Promise((r, no) => { waiting.set(++id, (d) => (d.error ? no(new Error(d.error.message)) : r(d.result))); ws.send(JSON.stringify({ id, method, params })); });
+  const call = (method, params = {}) => new Promise((r, no) => { const late = setTimeout(() => no(new Error(`30초 동안 답이 없음: ${method}`)), 30e3); waiting.set(++id, (d) => clearTimeout(late) || (d.error ? no(new Error(d.error.message)) : r(d.result))); ws.send(JSON.stringify({ id, method, params })); });
   const run = async (expression) => { const r = await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }); if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description || r.exceptionDetails.text); return r.result.value; };
   return { call, run, close: () => ws.close() };
 }
@@ -57,7 +59,9 @@ async function startElectron(app, home, first) {
   const port = 9300 + Math.floor(Math.random() * 600), t0 = Date.now();
   const child = spawn(electron, [`--inspect=${port}`, app], { stdio: "ignore", env: { ...process.env, ROVE_TEST: "1", ROVE_HOME: home, ROVE_START: first || "" } });
   const main = await connect((await until("inspector", () => json(port, "/json/list")))[0].webSocketDebuggerUrl);
-  const run = (js) => main.run(`(async () => { const R = globalThis.__rove; ${js} })()`);
+  // in a task of its own: a debugger's evaluate can run in the middle of the app's own JavaScript, and a
+  // tab closed there takes itself out of a list being walked (test/drive.mjs does the same)
+  const run = (js) => main.run(`(async () => { await new Promise((r) => setImmediate(r)); const R = globalThis.__rove; ${js} })()`);
   await until("창", () => run("return !!R?.active && !R.active.view.webContents.isLoading()"));
   const inPage = (js) => run(`return R.active.view.webContents.executeJavaScript(${JSON.stringify(js)})`);
   return { t0, pid: child.pid, run, painted: () => until("첫 그림", () => inPage(painted)),
@@ -77,6 +81,7 @@ async function startBrave(exe, home, first) {
     async quit() { const gone = new Promise((r) => child.once("exit", r)), v = await json(port, "/json/version"); const c = await connect(v.webSocketDebuggerUrl); c.call("Browser.close").catch(() => {}); await Promise.race([gone, sleep(5000)]); child.kill(); } };
 }
 const isBrave = (a) => a.at.toLowerCase().endsWith("brave.exe");
+for (const a of apps) if (existsSync(join(a.at, "reader.cjs"))) for (const f of ["lists.bin", "bounce.json"]) if (!existsSync(join(a.at, f)) || !(existsSync(join(a.at, "readability")) || existsSync(join(a.at, "node_modules")))) throw new Error(`${a.name}: ${f}나 readability/가 없어 견줄 수 없음`);
 const start = (a, home, first) => (isBrave(a) ? startBrave : startElectron)(a.at, home, first);
 
 // ---- what is taken ----
@@ -87,7 +92,7 @@ async function takeStart(a, home, got) {
   await sleep(1500); await fresh.quit();
   const b = await start(a, home, url(0));
   got["켬 → 주소로 연 쪽이 그려짐 ms"] = Math.round(await b.painted() - b.t0);
-  const isRove = b.run && await b.run("return !!R.overlay");
+  const isRove = b.run && await b.run("return 'overlay' in R");
   if (isRove) {
     const ui = (js) => b.run(`return R.win.webContents.executeJavaScript(${JSON.stringify(js)})`);
     got["켬 → 창 화면이 그려짐 ms"] = Math.round(await ui(painted) - b.t0);
@@ -114,12 +119,15 @@ async function takeMemory(a, home, got) {
   await sleep(5000);
   const after = await memory(b.pid);
   await b.quit();
-  Object.assign(got, { "탭 하나 MB": one.MB, "탭 열한 개 MB": many.MB, "탭 하나 더할 때마다 MB": +((many.MB - one.MB) / 10).toFixed(1), "서른 번 여닫고 남은 MB": after.MB - one.MB, "탭 열한 개의 프로세스": many.processes });
+  Object.assign(got, { "탭 하나 MB": one.MB, "탭 열한 개 MB": many.MB, "탭 하나 더할 때마다 MB": +((many.MB - one.MB) / 10).toFixed(1), "서른 번 여닫고 남은 MB": after.MB - one.MB, "서른 번 여닫은 뒤 전체 MB": after.MB, "탭 열한 개의 프로세스": many.processes });
 }
 // presses are real ones sent to the window; the answer is the first frame after what they asked for shows
-async function takeHand(a, home, got) {
-  const b = await start(a, home, url(0));
-  if (!await b.run("return !!R.overlay")) { await b.quit(); return; }
+// (the first time each effect is drawn Chromium makes its shaders ready, 30-60 ms once, and keeps them in
+// the profile: a first round fills it, the second is what a person has every day after)
+async function takeHand(a, home, got) { got["처음 쓸 때 가장 긴 프레임 ms"] = (await handOnce(a, home))?.["움직일 때 가장 긴 프레임 ms"]; Object.assign(got, await handOnce(a, home)); }
+async function handOnce(a, home) {
+  const got = {}, b = await start(a, home, url(0));
+  if (!await until("덮개", () => b.run("return !!R.overlay"), 3000).catch(() => false)) { await b.quit(); return; }
   const ui = (js) => b.run(`return R.win.webContents.executeJavaScript(${JSON.stringify(js)}, true)`);
   await b.run("R.win.setContentSize(1280, 800)");
   for (let i = 1; i < 4; i++) { await b.open(i); await sleep(300); }
@@ -155,6 +163,7 @@ async function takeHand(a, home, got) {
   await b.run("process.mainModule.require('electron').app.getAppMetrics()"); await sleep(5000);
   got["가만히 있을 때 CPU %"] = await b.run("return +process.mainModule.require('electron').app.getAppMetrics().reduce((s, m) => s + m.cpu.percentCPUUsage, 0).toFixed(2)");
   await b.quit();
+  return got;
 }
 
 const TAKE = { start: takeStart, memory: takeMemory, hand: takeHand };

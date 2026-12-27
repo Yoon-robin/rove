@@ -5,7 +5,7 @@ const H = `globalThis.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 globalThis.CHECK = (name, ok, got) => (ok ? "ok   " : "FAIL ") + name + ": " + JSON.stringify(got);`;
 export default [
   { js: H + `return CHECK("the first step runs with the pop-over page loaded", !R.overlay.webContents.isLoading(), R.overlay.webContents.isLoading());` },
-  { js: `R.createWindow(); const w = R.windows[R.windows.length - 1]; const loading = w.overlay.webContents.isLoading();
+  { js: `R.createWindow(); const w = R.windows[R.windows.length - 1]; const loading = !w.overlay || w.overlay.webContents.isLoading(); // not opened yet, or on its way
     R.showOverlay({ kind: "tabs", keyed: true }); await sleep(1500);
     const rows = await w.overlay.webContents.executeJavaScript("document.querySelectorAll('#tl .item').length");
     const got = { loading, rows, on: R.overlayOn?.kind }; R.hideOverlay(); w.win.close(); await sleep(500);

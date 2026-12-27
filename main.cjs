@@ -342,7 +342,7 @@ function tell() {
       use(w);
       const s = snapshot();
       win.webContents.send("rove:state", s);
-      overlay.webContents.send("rove:state", s);
+      overlay?.webContents.send("rove:state", s);
       // the taskbar's name: the tab in front
       const title = `${active?.title || "Rove"}${cur.private ? " · 비공개" : ""} - Rove`;
       if (win.getTitle() !== title) win.setTitle(title);
@@ -1257,16 +1257,15 @@ function freshPass() {
   pass.sync().then(() => everywhere(tell), (e) => log(`RobinPass: 다시 받기 못 함: ${e.message}`));
 }
 function showOverlay(what) {
+  if (!overlay) { overlayOn = what; return; } // a key pressed the moment a window opens: shown once its page has loaded (overlayView)
   if (what.kind === "pass") freshPass();
   if (what.kind === "drawer" && what.panel === "downloads") checkFiles(); // a file deleted since shows as such
   overlayOn = what;
   clearTimeout(overlay.leaving);
   overlay.setVisible(true);
   layout();
-  // a key pressed the moment a window opens: its pop-over page is still loading and would miss it
-  const wc = overlay.webContents, show = () => { wc.send("rove:overlay", what); if (!["suggest", "peek", "splitdrop"].includes(what.kind)) wc.focus(); };
-  if (wc.isLoading()) wc.once("did-finish-load", () => { if (overlayOn === what) show(); });
-  else show();
+  overlay.webContents.send("rove:overlay", what);
+  if (!["suggest", "peek", "splitdrop"].includes(what.kind)) overlay.webContents.focus();
 }
 // moving (only from a press beside the box): its page fades it out first (ui/overlay.js clear), then the view goes
 const OVERLAY_LEAVES = 100; // no longer: until it goes, a press on the page is lost
@@ -1276,11 +1275,12 @@ function hideOverlay(moving) {
   const was = overlayOn.kind;
   overlayOn = null;
   if (was === "share") dropShare();
+  win?.webContents.send("rove:overlay-closed", was);
+  if (!view) return;
   view.webContents.send("rove:overlay", null, fades);
   clearTimeout(view.leaving);
   if (fades) view.leaving = setTimeout(() => { if (view.webContents && !view.webContents.isDestroyed()) view.setVisible(false); }, OVERLAY_LEAVES);
   else view.setVisible(false);
-  win?.webContents.send("rove:overlay-closed", was);
 }
 
 // the start of a site already visited or kept, typed: the rest of its name (newest first), filled
@@ -2929,7 +2929,7 @@ app.whenReady().then(async () => {
 // chrome.tabs and chrome.windows act on Rove's own tabs and windows (the normal ones)
 function startExtensions(ses) {
   const actions = join(__dirname, "actions.preload.cjs");
-  if (!app.isPackaged) require("./tools/actions-preload.cjs").build(actions); // a release has it built in
+  if (!app.isPackaged) require("./tools/actions-preload.cjs").refresh(actions); // a release has it built in
   const normal = (w) => w && !w.gone && !w.private;
   const windowFor = (id) => windows.find((w) => normal(w) && w.win.id === id) || (normal(lastNormal) ? lastNormal : windows.find(normal));
   return require("./extensions.cjs").start({
@@ -3005,6 +3005,34 @@ function askExtension({ name, allSites, wontBlock, wc }) {
 // ---- windows ------------------------------------------------------------------------
 // priv: a private window; restore: one of the last run's windows ({ urls, ..., bounds });
 // urls: its first tabs; tab: a tab taken from another window; at: where the pointer let go of it
+const OVERLAY_PAGE = "rove://ui/overlay.html";
+// a new object each time: Electron notes the page made on it, and the next window given the same one got that page
+const ourPage = () => ({ preload: join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false });
+// the view over a window's pages (menus, suggestions, the drawers), for the page its top just opened;
+// the window has it (w.overlay) once that page has loaded, not before
+function overlayView(w, webContents) {
+  const view = new WebContentsView({ webContents, webPreferences: ourPage() }), wc = view.webContents; // without them again it loses its preload
+  const here = (f) => (...a) => { if (!w.gone && w.overlay === view) { use(w); return f(...a); } };
+  w.overlayPage = wc; // one at a time, on its way too
+  view.setBackgroundColor("#00000000");
+  view.setVisible(false);
+  // Escape is the overlay's own (it closes it, unless a field there takes it first: a bookmark being renamed)
+  wc.on("before-input-event", here((e, input) => { if (input.key !== "Escape" && keys(input)) e.preventDefault(); }));
+  wc.on("will-navigate", (e) => { if (e.url !== OVERLAY_PAGE) e.preventDefault(); }); // its own opening passes here too
+  wc.on("blur", here(() => { if (overlayOn && overlayOn.kind !== "suggest" && overlayOn.kind !== "peek") hideOverlay(); }));
+  // it goes with the page that opened it, a moment before the window's "closed"
+  wc.once("destroyed", () => { if (w.overlayPage === wc) w.overlayPage = null; if (w.overlay !== view) return; w.overlay = null; if (cur === w) overlay = null; });
+  wc.once("did-finish-load", () => {
+    if (w.gone) return wc.close();
+    within(w, () => {
+      overlay = w.overlay = view;
+      win.contentView.addChildView(view);
+      tell();
+      if (overlayOn) showOverlay(overlayOn);
+    });
+  });
+  return wc;
+}
 function createWindow({ priv = false, restore = null, urls = [], tab = null, at = null } = {}) {
   store();
   const from = cur && !cur.gone ? cur.win : null;
@@ -3023,7 +3051,7 @@ function createWindow({ priv = false, restore = null, urls = [], tab = null, at 
     ...place, minWidth: 480, minHeight: 320,
     show: false, backgroundColor: SIDE, title: priv ? "Rove · 비공개" : "Rove", icon: join(__dirname, "rove.ico"),
     titleBarStyle: "hidden", titleBarOverlay: { color: SIDE, symbolColor: "#b1b1b3", height: 40 },
-    webPreferences: { preload: join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
+    webPreferences: ourPage(),
   });
   const w = { id: nextId++, win: bw, overlay: null, overlayOn: null, tabs: [], active: null, findOpen: false, split: null, fullTab: null, groups: [],
     closed: priv ? [] : closedTabs, private: priv, ses: priv ? privateSession() : rove(), gone: false };
@@ -3035,23 +3063,29 @@ function createWindow({ priv = false, restore = null, urls = [], tab = null, at 
   win.webContents.on("before-input-event", here((e, input) => { if (keys(input, true)) e.preventDefault(); }));
   win.webContents.on("context-menu", here((e, p) => { if (p.isEditable) barMenu(p); }));
   win.webContents.on("will-navigate", (e) => e.preventDefault());
-  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // its page opens the overlay's (the end of ui.js): opened so, the two share one process
+  win.webContents.setWindowOpenHandler(({ url }) => (url !== OVERLAY_PAGE || w.overlayPage ? { action: "deny" }
+    : { action: "allow", createWindow: ({ webContents }) => overlayView(w, webContents) }));
+  // the two pages gone with their process: drawn again (the tabs' own pages go on)
+  win.webContents.on("render-process-gone", here((e, d) => {
+    if (quitting) return;
+    log(`창 화면이 멈춰 다시 엶 (${d.reason})`);
+    const old = overlay, page = w.overlayPage;
+    overlay = w.overlay = w.overlayPage = null;
+    hideOverlay();
+    if (old) win.contentView.removeChildView(old);
+    try { page?.close(); } catch { /* gone */ }
+    // one that keeps dying is not tried again and again: every 10 s
+    const again = Date.now() - (w.diedAt || -1e5) < 10e3 ? 10e3 : 200;
+    w.diedAt = Date.now();
+    setTimeout(() => { if (!w.gone) bw.webContents.reload(); }, again);
+  }));
   bw.on("page-title-updated", (e) => e.preventDefault()); // ours, not the screen's <title>
   win.loadURL("rove://ui/index.html");
   // a test window is drawn (a hidden one draws no pages) but cannot be seen,
   // clicked or found in the taskbar
   if (TEST) { win.setSkipTaskbar(true); win.setOpacity(0); win.setIgnoreMouseEvents(true); win.setFocusable(false); }
   bw.once("ready-to-show", () => { if (TEST) bw.showInactive(); else bw.show(); });
-
-  overlay = w.overlay = new WebContentsView({ webPreferences: { preload: join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
-  overlay.setBackgroundColor("#00000000");
-  overlay.setVisible(false);
-  overlay.webContents.loadURL("rove://ui/overlay.html");
-  // Escape is the overlay's own (it closes it, unless a field there takes it first: a bookmark being renamed)
-  overlay.webContents.on("before-input-event", here((e, input) => { if (input.key !== "Escape" && keys(input)) e.preventDefault(); }));
-  overlay.webContents.on("will-navigate", (e) => e.preventDefault());
-  overlay.webContents.on("blur", here(() => { if (overlayOn && overlayOn.kind !== "suggest" && overlayOn.kind !== "peek") hideOverlay(); }));
-  win.contentView.addChildView(overlay);
 
   if (tab) putTab(tab, w);
   else if (restore) {
@@ -3129,7 +3163,7 @@ function closedWindow(w) {
   asks = asks.filter((a) => !gone.includes(a));
   for (const a of gone) for (const f of a.done) safe(() => f(false));
   for (const t of w.tabs) { blocked.delete(t.view.webContents.id); try { t.view.webContents.close(); } catch { /* gone */ } }
-  try { w.overlay.webContents.close(); } catch { /* gone */ }
+  try { w.overlayPage?.close(); } catch { /* gone */ }
   if (cur === w) { cur = null; if (windows.length) use(windows[windows.length - 1]); }
   if (lastNormal === w) lastNormal = windows.find((x) => !x.private) || null;
   if (w.private && !windows.some((x) => x.private)) endPrivate();

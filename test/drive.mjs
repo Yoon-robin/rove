@@ -32,8 +32,10 @@ let id = 0;
 const waiting = new Map();
 ws.onmessage = (m) => { const d = JSON.parse(m.data); waiting.get(d.id)?.(d); };
 const call = (method, params) => new Promise((r) => { const n = ++id; waiting.set(n, r); ws.send(JSON.stringify({ id: n, method, params })); });
+// a debugger's evaluate can run in the middle of the app's own JavaScript (Node asks V8 for an interrupt):
+// a tab closed that way takes itself out of a list the app is walking. Its own task (setImmediate) cannot.
 const run = async (js) => {
-  const r = await call("Runtime.evaluate", { expression: `(async () => { const R = globalThis.__rove; ${js} })()`, awaitPromise: true, returnByValue: true });
+  const r = await call("Runtime.evaluate", { expression: `(async () => { await new Promise((r) => setImmediate(r)); const R = globalThis.__rove; ${js} })()`, awaitPromise: true, returnByValue: true });
   if (r.result?.exceptionDetails) return "ERR " + (r.result.exceptionDetails.exception?.description || r.result.exceptionDetails.text);
   return r.result?.result?.value;
 };

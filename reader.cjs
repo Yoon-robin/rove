@@ -14,11 +14,19 @@ function source(name) {
 let srcRead = null;
 let srcAble = null;
 
-// is this page an article? (cheap: Readability's own quick look)
+// is this page an article? Readability's own quick look, at every page that has loaded. It takes each
+// p into script to find most too short to count (3 MB kept by a page of 1,500); the engine's own
+// search hands it only those over the 140 letters it asks for
+const LONG = ["p", "pre", "article", "div[br]"].map((s) => `//${s}[string-length(.) >= 140]`).join("|");
+const LOOK = `document.contentType !== "text/html" ? isProbablyReaderable(document) : isProbablyReaderable({ querySelectorAll(what) {
+  const got = []; if (what !== "p, pre, article") return got;
+  const all = document.evaluate(${JSON.stringify(LONG)}, document, null, XPathResult.UNORDERED_NODE_ITERATOR_TYPE, null);
+  for (let n; (n = all.iterateNext());) got.push(n);
+  return got; } })`;
 async function readable(wc) {
   srcAble ??= source("Readability-readerable.js");
   try {
-    return !!(await wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `${srcAble}\n;isProbablyReaderable(document)` }]));
+    return !!(await wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: `${srcAble}\n;${LOOK}` }]));
   } catch { return false; }
 }
 

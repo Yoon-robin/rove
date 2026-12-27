@@ -11,8 +11,8 @@ let suggestShown = false;
 // is left on the elements afterwards). What a key asked for does not slide; reduced motion: none.
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const EASE = "cubic-bezier(.23, 1, .32, 1)";
-let handAt = -1e4; // the last press of the pointer up here
-addEventListener("pointerdown", () => { handAt = performance.now(); }, true);
+let handAt = -1e4, pressed = null; // the last press of the pointer up here, and where
+addEventListener("pointerdown", (e) => { handAt = performance.now(); pressed = e; }, true);
 const byHand = () => performance.now() - handAt < 600;
 const play = (el, frames, duration, id = "") => { if (el && !calm.matches) el.animate(frames, { duration, easing: EASE, id }); };
 // a button's mark, drawn only when it is another one; the new one turns in
@@ -224,8 +224,9 @@ function glide(was) {
       const near = v ? "0 -8px" : "-10px 0";
       for (const part of el.classList.contains("tab") ? el.querySelectorAll(":scope > :not(.face)") : [el]) play(part, [{ opacity: 0, translate: near }, { opacity: 1, translate: "0 0" }], 220, "glide");
     } else if (dx || dy) play(el, [{ translate: `${dx}px ${dy}px` }, { translate: "0 0" }], 220, "glide");
-    // its × is where it will be from the start: the next press in the same place closes the next tab
-    if (from && (dx || dy)) play(el.querySelector(".x"), [{ translate: `${-dx}px ${-dy}px` }, { translate: "0 0" }], 220, "glide");
+    // the × coming under the pointer is there from the start: the next press in the same place closes the next tab
+    const under = byHand() && pressed.clientX >= to.left && pressed.clientX < to.right && pressed.clientY >= to.top && pressed.clientY < to.bottom;
+    if (from && under && (dx || dy)) play(el.querySelector(".x"), [{ translate: `${-dx}px ${-dy}px` }, { translate: "0 0" }], 220, "glide");
     const face = el.getAttribute("aria-selected") === "true" && el.querySelector(".face");
     if (!face) continue;
     // its own way on top of its tab's: the two add up to a straight line from the old place
@@ -301,9 +302,10 @@ function drawTabs() {
 }
 // tabs past an edge of the strip (it scrolls with no bar): that edge fades, so they are seen to be there
 function markEdges() {
-  const across = !state.vertical, x = tabsEl.scrollLeft;
+  // to where the last tab stands: scrollWidth counts what is still gliding past it
+  const across = !state.vertical, x = tabsEl.scrollLeft, last = [...tabsEl.children].findLast((el) => el.offsetWidth);
   tabsEl.classList.toggle("more-left", across && x > 0);
-  tabsEl.classList.toggle("more-right", across && x + tabsEl.clientWidth < tabsEl.scrollWidth - 1);
+  tabsEl.classList.toggle("more-right", across && !!last && x + tabsEl.clientWidth < last.offsetLeft + last.offsetWidth - 1);
 }
 tabsEl.addEventListener("scroll", markEdges, { passive: true });
 // the same for the folded list at the left, which scrolls with no bar (ui.css .side.narrow .sidelist)
@@ -556,7 +558,9 @@ $("askShut").addEventListener("click", () => state.ask && rove.send("rove:answer
 $("askOnce").addEventListener("click", () => state.ask && rove.send("rove:answer", state.ask.id, true, false));
 
 rove.on("rove:state", (s) => { state = s; drawTabs(); drawTools(); });
-rove.ask("rove:state").then((s) => { if (s) { state = s; drawTabs(); drawTools(); } });
+rove.ask("rove:state").then((s) => { if (s) { state = s; drawTabs(); drawTools(); } })
+  // the view over the pages (menus, suggestions), once this one is drawn: opened from here it shares this process
+  .then(() => window.open("overlay.html"));
 
 $("new").addEventListener("click", () => rove.send("rove:new-tab"));
 $("back").addEventListener("click", () => rove.send("rove:back"));

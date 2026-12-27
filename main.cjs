@@ -285,12 +285,13 @@ function layout() {
 
 function snapshot() {
   return {
-    tabs: tabs.map((t) => ({ id: t.id, title: t.title, url: t.failed || t.url, favicon: t.favicon, loading: t.loading, crashed: !!t.crashed, asleep: !!t.asleep, pinned: !!t.pinned,
+    tabs: tabs.map((t) => ({ id: t.id, title: t.title, url: t.failed || t.url, favicon: t.favicon, loading: t.loading, crashed: !!t.crashed, asleep: !!t.asleep && t !== active, pinned: !!t.pinned,
       readable: !!t.readable, reader: !!t.reader, group: t.group || null,
       sound: t.audible || t.view.webContents.isAudioMuted() ? (t.view.webContents.isAudioMuted() ? "muted" : "on") : null, shown: t.shownTo || null })),
     active: active?.id ?? null,
-    canBack: !!active?.view.webContents.navigationHistory.canGoBack(),
-    canForward: !!active?.view.webContents.navigationHistory.canGoForward(),
+    // told just before it wakes (select()): from the list it is to get back
+    canBack: active?.asleep ? active.asleep.index > 0 : !!active?.view.webContents.navigationHistory.canGoBack(),
+    canForward: active?.asleep ? active.asleep.index < active.asleep.entries.length - 1 : !!active?.view.webContents.navigationHistory.canGoForward(),
     starred: !!active && bookmarks.some((b) => b.url === (active.failed || active.url)),
     zoom: active ? Math.round(active.view.webContents.getZoomFactor() * 100) : 100,
     findOpen,
@@ -328,27 +329,31 @@ function snapshot() {
   };
 }
 let pending = null;
-function tell() {
-  if (pending) return;
-  pending = setImmediate(() => {
-    pending = null;
-    const was = cur;
-    for (const w of windows.slice()) {
-      if (w.gone) continue;
-      use(w);
-      if (w.found && w.found.tab !== active) dropFound();
-      // an unreached page waiting to be looked at, now shown however it came to the front
-      for (const t of splitShown() ? [split.a, split.b] : [active]) t?.again?.look();
-      const s = snapshot();
-      win.webContents.send("rove:state", s);
-      overlay?.webContents.send("rove:state", s);
-      // the taskbar's name: the tab in front
-      const title = `${active?.title || "Rove"}${cur.private ? " · 비공개" : ""} - Rove`;
-      if (win.getTitle() !== title) win.setTitle(title);
-    }
-    if (was && !was.gone) use(was);
-    saveTabs();
+function tell() { pending ||= setImmediate(say); }
+// at once, ahead of work that keeps this process busy (starting a page, or ending one, takes 3 ms or more):
+// what was pressed shows that much sooner. A window not shown yet asks for its state itself
+let together = false;
+function sayNow() {
+  if (!pending || together || !win.isVisible()) return;
+  clearImmediate(pending);
+  try { say(); } catch (e) { setImmediate(() => { throw e; }); } // on its own, as from tell(): the page is still opened or ended
+}
+// several steps of one press (a few tabs opened or closed, one put beside another): the strip hears once, as one change
+function atOnce(f) { together = true; try { f(); } finally { together = false; } }
+function say() {
+  pending = null;
+  everywhere(() => {
+    if (cur.found && cur.found.tab !== active) dropFound();
+    // an unreached page waiting to be looked at, now shown however it came to the front
+    for (const t of splitShown() ? [split.a, split.b] : [active]) t?.again?.look();
+    const s = snapshot();
+    win.webContents.send("rove:state", s);
+    overlay?.webContents.send("rove:state", s);
+    // the taskbar's name: the tab in front
+    const title = `${active?.title || "Rove"}${cur.private ? " · 비공개" : ""} - Rove`;
+    if (win.getTitle() !== title) win.setTitle(title);
   });
+  saveTabs();
 }
 // the normal windows' tabs (a private window's are never kept); with none open, what was kept stays
 function saveTabs(now) {
@@ -401,14 +406,7 @@ function reopenClosed() {
   else if (u) {
     const f = u.from?.w === cur.id ? u.from : null; // closed in another window: at the end, as before
     if (f?.group && !groupOf(f.group.id)) groups.push({ ...f.group, collapsed: false }); // its group went with it
-    const tab = newTab(u.url, { nav: u.nav, pinned: !!f?.pinned, group: f?.group?.id ?? null });
-    if (f) { // not moveTab(): a group it alone had would lose it there
-      tabs.splice(tabs.indexOf(tab), 1);
-      const pins = tabs.filter((t) => t.pinned).length;
-      tabs.splice(tab.pinned ? Math.min(f.at, pins) : Math.max(pins, Math.min(f.at, tabs.length)), 0, tab);
-      cluster(false);
-      tell();
-    }
+    newTab(u.url, { at: f?.at, nav: u.nav, pinned: !!f?.pinned, group: f?.group?.id ?? null });
   }
 }
 
@@ -429,7 +427,7 @@ function pageView(ses = cur?.ses || rove()) {
   return view;
 }
 // nav: a back and forward list to bring back (navOk); the tab then comes in asleep and loads it when looked at
-function newTab(url, { background = false, after = null, from = null, asleep = false, title = "", pinned = false, group, nav = null } = {}) {
+function newTab(url, { background = false, at = tabs.length, after = null, from = null, asleep = false, title = "", pinned = false, group, nav = null } = {}) {
   // a link a page opens (from: that tab) goes after the ones it opened before, in order; one gone
   // to at once forgets the others' (Chromium's tab strip: a run of openers at a time)
   if (from) {
@@ -447,17 +445,16 @@ function newTab(url, { background = false, after = null, from = null, asleep = f
   tab.opener = from;
   // the pinned ones stay first: a new tab goes after them
   const pins = tabs.filter((t) => t.pinned).length;
-  let at = after ? tabs.indexOf(after) + 1 : tabs.length;
+  if (after) at = tabs.indexOf(after) + 1;
   at = tab.pinned ? Math.min(at, pins) : Math.max(at, pins);
   // opened from a tab in a group: it goes in the group too (as in Chrome)
   tab.group = tab.pinned ? null : group !== undefined ? group : after && !after.pinned ? after.group || null : null;
   tabs.splice(at, 0, tab);
   cluster(false);
-  win.contentView.addChildView(view);
-  overlayOnTop();
+  addPage(view);
   wire(tab);
+  if (!background || (!active && !asleep)) select(tab); else { layout(); tell(); sayNow(); }
   if (!asleep) view.webContents.loadURL(tab.url).catch(() => {});
-  if (!background || (!active && !asleep)) select(tab); else { layout(); tell(); }
   return tab;
 }
 
@@ -468,10 +465,11 @@ function select(tab) {
   const g = groupOf(tab.group);
   if (g?.collapsed) g.collapsed = false;
   active = tab;
-  wake(tab);
   exts?.select(tab.view.webContents);
   layout();
   tell();
+  sayNow(); // before its page is asked for (asleep, or new)
+  wake(tab);
 }
 
 // ---- sleeping tabs (Edge's, Chrome's memory saver) ------------------------------------
@@ -508,13 +506,12 @@ function swapView(tab, was) {
   tab.closing = null;
   if (!tabs.includes(tab) || tab.view !== was) return; // closed meanwhile
   if (!tab.asleep) { // given up on (the 5 s timer): its page is gone anyway, so load it again
-    tab.view = pageView(); win.contentView.removeChildView(was); win.contentView.addChildView(tab.view); overlayOnTop(); wire(tab);
+    tab.view = pageView(); win.contentView.removeChildView(was); addPage(tab.view); wire(tab);
     tab.view.webContents.loadURL(tab.url).catch(() => {}); layout(); tell(); return;
   }
   tab.view = pageView();
   win.contentView.removeChildView(was);
-  win.contentView.addChildView(tab.view);
-  overlayOnTop();
+  addPage(tab.view);
   wire(tab);
   if (tab.asleep?.muted) tab.view.webContents.setAudioMuted(true);
   if (tab.wakeAfter) { tab.wakeAfter = false; wake(tab); }
@@ -553,18 +550,19 @@ function closeTab(tab) {
   dropAsks(tab);
   forgetTyped(tab);
   blocked.delete(tab.view.webContents.id);
-  win.contentView.removeChildView(tab.view);
-  tab.view.webContents.close();
+  const end = () => { win.contentView.removeChildView(tab.view); tab.view.webContents.close(); };
   if (!tabs.length) {
-    if (cur.private || windows.some((w) => w !== cur && !w.private && !w.gone)) { active = null; win.close(); return; }
+    if (cur.private || windows.some((w) => w !== cur && !w.private && !w.gone)) { end(); active = null; win.close(); return; }
     newTab(HOME_PAGE);
+    end();
     return;
   }
   // the one in front closed: another its opener opened (right, then left), then the opener (Chromium's),
   // else its neighbour
   const kin = (t) => t.opener && t.opener === tab.opener;
   const next = tab.opener && tabs.includes(tab.opener) ? tabs.slice(i).find(kin) || tabs.slice(0, i).reverse().find(kin) || tab.opener : null;
-  if (active === tab) select(next || tabs[Math.min(i, tabs.length - 1)]); else { layout(); tell(); } // the other of two side by side takes the page again
+  if (active === tab) select(next || tabs[Math.min(i, tabs.length - 1)]); else { layout(); tell(); sayNow(); } // the other of two side by side takes the page again
+  end();
 }
 
 function record(url, title) {
@@ -975,7 +973,7 @@ function ungroup(id) {
   tell();
 }
 function groupClose(id) {
-  for (const t of members(id)) closeTab(t);
+  atOnce(() => { for (const t of members(id)) closeTab(t); });
 }
 // a new group's name is asked for at once (the strip finds the group's label)
 function editGroup(id) {
@@ -1135,7 +1133,7 @@ function pageMenu(tab, p) {
     const words = (p.linkText || "").trim();
     const clean = require("./blocker.cjs").clean(p.linkURL);
     items.push({ label: "새 탭에서 링크 열기", click: () => newTab(p.linkURL, { background: true, from: tab }) },
-      { label: "옆에 열기", click: () => { const t = newTab(p.linkURL, { background: true, after: tab }); splitWith(t, tab); } },
+      { label: "옆에 열기", click: () => atOnce(() => { const t = newTab(p.linkURL, { background: true, after: tab }); splitWith(t, tab); }) },
       { label: "새 창에서 링크 열기", click: () => createWindow({ priv, urls: [p.linkURL] }) },
       ...(priv ? [] : [{ label: "비공개 창에서 링크 열기", click: () => createWindow({ priv: true, urls: [p.linkURL] }) }]),
       { type: "separator" },
@@ -1190,7 +1188,7 @@ function tabItems(tab) {
   const i = tabs.indexOf(tab);
   const url = tab.failed || tab.url;
   const muted = tab.view.webContents.isAudioMuted();
-  const shut = (list) => { for (const t of list) closeTab(t); };
+  const shut = (list) => atOnce(() => { for (const t of list) closeTab(t); });
   const paired = split?.a === tab || split?.b === tab;
   store();
   const others = windows.filter((w) => w !== cur && !w.gone && w.private === cur.private);
@@ -1207,7 +1205,7 @@ function tabItems(tab) {
     ]),
     // Brave's tab menu: the tab in front starts one with a new tab on its right; the two can change sides
     ...(paired ? [{ label: "왼쪽·오른쪽 바꾸기", click: splitSwap }, { label: "나란히 보기 끝내기", click: unsplit }]
-      : tab === active ? [{ label: "새 탭과 나란히 보기", click: () => { const t = newTab(HOME_PAGE, { after: tab }); splitWith(t, tab); select(t); } }]
+      : tab === active ? [{ label: "새 탭과 나란히 보기", click: () => atOnce(() => { const t = newTab(HOME_PAGE, { after: tab }); splitWith(t, tab); select(t); }) }]
       : [{ label: "지금 탭과 나란히 보기", click: () => { splitWith(tab); select(tab); } }]),
     { type: "separator" },
     { label: "새 창으로 옮기기", enabled: tabs.length > 1, click: () => { const priv = cur.private; if (takeTab(tab)) createWindow({ priv, tab }); } },
@@ -1324,7 +1322,7 @@ function openPaths(paths, tab = active) {
   if (!urls.length) return;
   if (tab) go(urls.shift(), tab);
   let after = tab;
-  for (const u of urls) after = newTab(u, { after });
+  atOnce(() => { for (const u of urls) after = newTab(u, { after }); });
 }
 function star() {
   if (!active) return;
@@ -1372,8 +1370,10 @@ function setFind(open) {
 }
 
 // ---- the overlay ---------------------------------------------------------------------
-function overlayOnTop() {
-  if (overlay) { win.contentView.removeChildView(overlay); win.contentView.addChildView(overlay); }
+// a page's view goes in right under it (taking the overlay out and putting it back cost 2 ms a tab)
+function addPage(view) {
+  const at = overlay ? win.contentView.children.indexOf(overlay) : -1;
+  if (at < 0) win.contentView.addChildView(view); else win.contentView.addChildView(view, at);
 }
 // RobinPass opened a while after the vault was last fetched: fetched again first, as the
 // Bitwarden extension does (a login put in on the phone is there without locking)
@@ -2559,7 +2559,7 @@ function holdPopup(tab, url) {
   if (!a) {
     a = { id: nextId++, kind: "site", tab, origin, host: hostOf(origin) || origin, what: ["popups"], urls: [], count: 0, done: [] };
     // 허용 (always or this once): the held ones open now, behind, after this tab
-    a.done.push((yes) => { if (yes) for (const u of a.urls) newTab(u, { background: true, after: tab }); });
+    a.done.push((yes) => { if (yes) atOnce(() => { for (const u of a.urls) newTab(u, { background: true, after: tab }); }); });
     asks.push(a);
   }
   a.count++;
@@ -3077,7 +3077,8 @@ function startExtensions(ses) {
         const t = within(w, () => newTab(details.url || HOME_PAGE, { background: details.active === false }));
         return [t.view.webContents, w.win];
       },
-      selectTab(wc) { const t = tabOf(wc); if (t && !t.w.gone && !addingTab) { use(t.w); select(t); } },
+      // told back of our own select() too: that one is in front already
+      selectTab(wc) { const t = tabOf(wc); if (t && !t.w.gone && !addingTab) { use(t.w); if (t !== active) select(t); } },
       // also told when a page's view goes (closed, asleep, its window shut): then nothing to do
       removeTab(wc) {
         const pop = !wc.isDestroyed() && BrowserWindow.fromWebContents(wc);
@@ -3335,8 +3336,7 @@ function putTab(tab, w, at = null) {
     tab.w = w;
     const pins = tabs.filter((t) => t.pinned).length;
     tabs.splice(at === null ? tabs.length : Math.max(pins, Math.min(tabs.length, at)), 0, tab);
-    win.contentView.addChildView(tab.view);
-    overlayOnTop();
+    addPage(tab.view);
     select(tab);
   });
   movingWc = tab.view.webContents;
@@ -3346,7 +3346,7 @@ function moveToWindow(tab, w, at = null) {
   const from = tab.w;
   if (!w || w === from || w.gone || w.private !== from.private) return;
   if (!takeTab(tab)) return;
-  putTab(tab, w, at);
+  atOnce(() => putTab(tab, w, at));
   if (!from.tabs.length) from.win.close();
   w.win.focus();
 }
@@ -3446,7 +3446,7 @@ app.on("second-instance", (e, argv) => booted.then(() => {
   if (win.isMinimized()) win.restore();
   win.focus();
   const urls = opened(argv.slice(1));
-  if (urls.length) urls.forEach((u) => newTab(u)); else newTab(HOME_PAGE);
+  if (urls.length) atOnce(() => urls.forEach((u) => newTab(u))); else newTab(HOME_PAGE);
 }));
 app.on("web-contents-created", (e, wc) => {
   // nothing of ours opens a page, and no page gets a <webview>

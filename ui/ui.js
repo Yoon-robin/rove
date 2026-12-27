@@ -527,77 +527,37 @@ function drawAsk() {
   $("askWho").title = $("askWho").textContent;
   $("askWhat").title = $("askWhat").textContent;
 }
+// what each question says: icon, who, what, no, yes; without: its buttons not shown
+const ASKS = {
+  // the first run: 기본 브라우저로 and 가져오기, whichever is left to do
+  welcome: (a) => ({ icon: "globe", who: "Rove", what: [!state.isDefault && !a.madeDefault && "기본 브라우저 아님", a.from && `즐겨찾기 ${a.from} 가져올 수 있음`],
+    no: "가져오기", yes: "기본 브라우저로", without: [!a.from && "askNo", (state.isDefault || a.madeDefault) && "askYes"] }),
+  // a blocker (declarativeNetRequest) installs but would block nothing: said before it is added. The warnings
+  // first, reading every site before anything: a narrow window cuts the end of the line
+  extension: (a) => ({ warn: a.wontBlock, icon: a.wontBlock ? "alarm" : "plus", who: a.name,
+    what: [a.allSites && "모든 사이트의 내용을 읽고 바꿀 수 있음", a.wontBlock && "광고·요청 막기는 작동 안 함", "확장 프로그램"], no: "취소", yes: "추가", without: ["askShut"] }),
+  // a page that answers nothing, while another was asked for in its tab
+  stuck: (a) => ({ warn: true, icon: "alarm", what: ["응답 없음", a.shared && `같은 사이트 탭 ${a.shared}개도 함께 끝남`], no: "기다리기", yes: "페이지 끝내기", without: ["askShut"] }),
+  // a login just sent: RobinPass offers to keep it (main has the password, not this page)
+  pass: (a) => ({ warn: a.error, icon: a.error ? "alarm" : "key", what: [a.error || `RobinPass에 저장 · ${a.name || "사용자 이름 없음"}`], no: "안 함", yes: a.error ? "다시" : "저장", without: ["askShut"] }),
+  download: (a) => ({ warn: true, icon: "alarm", who: a.name, what: [a.host, RUNS[a.what[0]]], no: "버리기", danger: true, yes: "받기", without: ["askShut"] }),
+  site: (a) => (once(a) ? { icon: "out", what: [`${a.scheme}: 링크를 다른 앱으로`], no: "취소", yes: "열기", without: ["askShut"] }
+    : { icon: "lock", what: a.what[0] === "popups" ? [`팝업 ${a.count}개 막음`] : a.what.map((k) => WHAT[k] || k), no: "차단", yes: "허용", without: [] }),
+};
 function fillAsk(a) {
-  // 이번만 허용: a site's own question only (not a download, a link to another app, an extension, RobinPass)
-  $("askOnce").hidden = a.kind !== "site" || once(a);
-  $("askNo").hidden = $("askYes").hidden = false;
+  const q = ASKS[a.kind](a);
+  $("ask").classList.toggle("warn", !!q.warn);
+  $("askIcon").innerHTML = `<use href="icons.svg#rk-i-${q.icon}"/>`;
+  $("askWho").textContent = q.who ?? a.host;
+  $("askWhat").textContent = q.what.filter(Boolean).join(" · ");
+  $("askNo").textContent = q.no;
+  $("askNo").classList.toggle("rk-btn--danger", !!q.danger);
+  $("askYes").textContent = q.yes;
+  for (const id of ["askNo", "askYes", "askShut"]) $(id).hidden = q.without.includes(id);
   $("askShut").title = $("askShut").ariaLabel = a.kind === "welcome" ? "닫기" : "이번만 거절";
-  if (a.kind === "welcome") {
-    // the first run: 기본 브라우저로 and 가져오기, whichever is left to do
-    $("ask").classList.remove("warn");
-    $("askIcon").innerHTML = `<use href="icons.svg#rk-i-globe"/>`;
-    $("askWho").textContent = "Rove";
-    $("askWhat").textContent = [!state.isDefault && !a.madeDefault && "기본 브라우저 아님", a.from && `즐겨찾기 ${a.from} 가져올 수 있음`].filter(Boolean).join(" · ");
-    $("askNo").textContent = "가져오기";
-    $("askNo").classList.remove("rk-btn--danger");
-    $("askNo").hidden = !a.from;
-    $("askYes").textContent = "기본 브라우저로";
-    $("askYes").hidden = !!state.isDefault || !!a.madeDefault;
-    $("askShut").hidden = false;
-    $("askAlways").hidden = true;
-    return;
-  }
-  if (a.kind === "extension") {
-    // a blocker (declarativeNetRequest) installs but would block nothing: said before it is added
-    $("ask").classList.toggle("warn", !!a.wontBlock);
-    $("askIcon").innerHTML = `<use href="icons.svg#rk-i-${a.wontBlock ? "alarm" : "plus"}"/>`;
-    $("askWho").textContent = a.name;
-    // the warnings first, reading every site before anything: a narrow window cuts the end of the line
-    $("askWhat").textContent = [a.allSites && "모든 사이트의 내용을 읽고 바꿀 수 있음", a.wontBlock && "광고·요청 막기는 작동 안 함", "확장 프로그램"].filter(Boolean).join(" · ");
-    $("askNo").textContent = "취소";
-    $("askNo").classList.remove("rk-btn--danger");
-    $("askYes").textContent = "추가";
-    $("askShut").hidden = true;
-    $("askAlways").hidden = true;
-    return;
-  }
-  if (a.kind === "stuck") {
-    // a page that answers nothing, while another was asked for in its tab
-    $("ask").classList.add("warn");
-    $("askIcon").innerHTML = `<use href="icons.svg#rk-i-alarm"/>`;
-    $("askWho").textContent = a.host;
-    $("askWhat").textContent = ["응답 없음", a.shared && `같은 사이트 탭 ${a.shared}개도 함께 끝남`].filter(Boolean).join(" · ");
-    $("askNo").textContent = "기다리기";
-    $("askNo").classList.remove("rk-btn--danger");
-    $("askYes").textContent = "페이지 끝내기";
-    $("askShut").hidden = true;
-    $("askAlways").hidden = true;
-    return;
-  }
-  if (a.kind === "pass") {
-    // a login just sent: RobinPass offers to keep it (main has the password, not this page)
-    $("ask").classList.toggle("warn", !!a.error);
-    $("askIcon").innerHTML = `<use href="icons.svg#rk-i-${a.error ? "alarm" : "key"}"/>`;
-    $("askWho").textContent = a.host;
-    $("askWhat").textContent = a.error || `RobinPass에 저장 · ${a.name || "사용자 이름 없음"}`;
-    $("askNo").textContent = "안 함";
-    $("askNo").classList.remove("rk-btn--danger");
-    $("askYes").textContent = a.error ? "다시" : "저장";
-    $("askShut").hidden = true;
-    $("askAlways").hidden = true;
-    return;
-  }
-  const download = a.kind === "download";
-  $("ask").classList.toggle("warn", download);
-  $("askIcon").innerHTML = `<use href="icons.svg#rk-i-${download ? "alarm" : once(a) ? "out" : "lock"}"/>`;
-  $("askWho").textContent = download ? a.name : a.host;
-  $("askWhat").textContent = download ? [a.host, RUNS[a.what[0]]].filter(Boolean).join(" · ")
-    : once(a) ? `${a.scheme}: 링크를 다른 앱으로` : a.what[0] === "popups" ? `팝업 ${a.count}개 막음` : a.what.map((k) => WHAT[k] || k).join(" · ");
-  $("askNo").textContent = download ? "버리기" : once(a) ? "취소" : "차단";
-  $("askNo").classList.toggle("rk-btn--danger", download);
-  $("askYes").textContent = download ? "받기" : once(a) ? "열기" : "허용";
-  $("askShut").hidden = download || once(a);
-  $("askAlways").hidden = !(once(a) && a.keepable);
+  // 이번만 허용: a site's own question only; 늘 열기: a link to another app
+  $("askOnce").hidden = a.kind !== "site" || once(a);
+  $("askAlways").hidden = a.kind !== "site" || !once(a) || !a.keepable;
 }
 $("askYes").addEventListener("click", () => state.ask && rove.send("rove:answer", state.ask.id, true, !once(state.ask)));
 $("askNo").addEventListener("click", () => state.ask && rove.send("rove:answer", state.ask.id, false, !once(state.ask)));

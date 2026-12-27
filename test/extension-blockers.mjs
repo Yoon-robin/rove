@@ -4,7 +4,7 @@
 // Each line prints ok or FAIL.
 const H = `globalThis.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 globalThis.X = process.mainModule.require("./extensions.cjs");
-globalThis.BAR = () => R.win.webContents.executeJavaScript("({ what: document.getElementById('askWhat').textContent, warn: document.getElementById('ask').classList.contains('warn'), shown: !document.getElementById('ask').hidden })");
+globalThis.BAR = () => R.win.webContents.executeJavaScript("({ what: document.getElementById('askWhat').textContent, warn: document.getElementById('ask').classList.contains('warn'), shown: !document.getElementById('ask').hidden, buttons: [...document.querySelectorAll('#ask button')].filter((b) => b.offsetWidth).map((b) => b.textContent.trim()) })");
 globalThis.CHECK = (name, ok, got) => (ok ? "ok   " : "FAIL ") + name + ": " + JSON.stringify(got);`;
 export default [
   { js: H + `const b = X.blocksRequests;
@@ -22,5 +22,5 @@ export default [
     return CHECK("a narrow window: the all-sites warning is not cut, the whole line on hover", got.seen && got.title, got);` },
   { js: `const p = R.askExtension({ name: "Dark Reader", allSites: true, wontBlock: false, wc: R.active.view.webContents }); await sleep(500);
     const got = await BAR(); R.answer(R.asks[0]?.id, true); const said = await p;
-    return CHECK("another extension: as before", got.shown && !got.warn && !/막기는 작동 안 함/.test(got.what) && said === true, { ...got, said });` },
+    return CHECK("another extension: no warning, two buttons", got.shown && got.buttons.length === 2 && !got.warn && !/막기는 작동 안 함/.test(got.what) && said === true, { ...got, said });` },
 ];

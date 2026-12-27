@@ -570,7 +570,7 @@ body.vertical .pop.tabfind { top: 48px; }
   .rk-switch[aria-checked="true"]::before { background: HighlightText; }
   .pop, .drawer { outline: 1px solid CanvasText; }
   .drawer .item:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; }
-  .rk-tab[aria-selected="true"], .rk-tab[aria-pressed="true"], .rk-tab.is-on { outline: 2px solid Highlight; outline-offset: -2px; }
-  .rk-input, .rk-select, .rk-textarea { border: 1px solid CanvasText; }
-  .rk-input:focus-visible, .rk-select:focus-visible, .rk-textarea:focus-visible { outline: 2px solid Highlight; outline-offset: -1px; }
+  .rk-tab[aria-selected="true"], .rk-tab[aria-pressed="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
+  .rk-input, .rk-select { border: 1px solid CanvasText; }
+  .rk-input:focus-visible, .rk-select:focus-visible { outline: 2px solid Highlight; outline-offset: -1px; }
 }

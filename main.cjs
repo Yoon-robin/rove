@@ -1344,11 +1344,11 @@ function findAgain(forward) {
   find(cur.findWords, forward, true);
 }
 // cur.found: where the words were last looked for, and that search's own number (an older one's answer may come late)
-// what was counted was another tab's, or the page this tab had before: no count till it is looked for here
 // (Electron's findNext: true begins a new search, false goes on with the one that was)
 function find(words, forward, next) {
   if (active) cur.found = { tab: active, id: active.view.webContents.findInPage(words, { forward, findNext: !(next && cur.found?.tab === active) }) };
 }
+// what was counted was another tab's, or the page this tab had before: no count till it is looked for here
 function dropFound() {
   const t = cur.found?.tab;
   cur.found = null;
@@ -1749,8 +1749,9 @@ function messages() {
     everywhere(tell);
   });
   on("rove:start", (last) => { settings.start = last ? "last" : "home"; save("settings.json", settings); tell(); });
-  on("rove:forget", (url) => { history = history.filter((h) => h.url !== url); save("history.json", history, true); saveTabs(true); renewCopies("history.json", "tabs.json", "icons.json"); keepIcons(); });
-  on("rove:forget-all", () => { history = []; save("history.json", history, true); saveTabs(true); renewCopies("history.json", "tabs.json", "icons.json"); keepIcons(true); });
+  const keepOnly = (left) => { history = left; save("history.json", history, true); saveTabs(true); keepIcons(true); renewCopies("history.json", "tabs.json", "icons.json"); };
+  on("rove:forget", (url) => keepOnly(history.filter((h) => h.url !== url)));
+  on("rove:forget-all", () => keepOnly([]));
   on("rove:unstar", (url) => { bookmarks = bookmarks.filter((b) => b.url !== url); save("bookmarks.json", bookmarks, true); renewCopies("bookmarks.json"); keepIcons(); tell(); });
   // a file gone since: no open, the list shows it as deleted
   const withFile = (id, then) => { const d = downloads.find((x) => x.id === id); if (d?.state !== "completed") return;

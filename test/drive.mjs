@@ -51,7 +51,7 @@ const run = async (js) => {
 for (let i = 0; i < 60; i++) { if (await run("return !!(R && R.win && R.active && !R.overlay.webContents.isLoading())") === true) break; await sleep(250); }
 // an error in Rove's own screens fails the test, whatever it looked at: half of a screen not drawn is easy to miss
 await run(`const { app, webContents } = process.mainModule.require("electron"); globalThis.__wrong = new Set();
-  const listen = (wc) => wc.on("console-message", (e) => { if (e.level === "error" && /^Uncaught/.test(e.message) && /\\/ui\\/[^/]*$/.test(e.sourceId || "")) __wrong.add(e.message + " (" + e.sourceId.split("/").pop() + ":" + e.lineNumber + ")"); });
+  const listen = (wc) => wc.on("console-message", (e) => { if (e.level === "error" && /^Uncaught/.test(e.message) && /[\\\\/](ui[\\\\/][^\\\\/]*|preload\\.cjs)$/.test(e.sourceId || "")) __wrong.add(e.message + " (" + e.sourceId.split(/[\\\\/]/).pop() + ":" + e.lineNumber + ")"); });
   app.on("web-contents-created", (_e, wc) => listen(wc)); webContents.getAllWebContents().forEach(listen);`);
 for (const s of steps) {
   if (s.wait) await sleep(s.wait);

@@ -12,6 +12,7 @@
 // them.
 //   ROVE_HOME        settings, history, bookmarks (default %LOCALAPPDATA%\Rove)
 //   ROVE_TEST        sound off, window not focused on start (tests)
+//   ROVE_TEST_FOCUS  with it: the window does take the keyboard (tests of where the keys go; nobody at the PC)
 //   ROVE_DEBUG_PORT  DevTools' port (tests; not in a packaged Rove)
 //   ROVE_START       first address instead of the last tabs (tests)
 //   ROVE_AS          the name Rove registers under as a browser (tests: their own)
@@ -82,6 +83,7 @@ const SIDE_NARROW = 52; // ... folded to their icons
 const SIDE_EDGE = 4; // ... folded and hidden: an edge left to rest the pointer on (Brave's hide completely)
 const sideWidth = () => (!settings.narrow ? SIDE_W : settings.hideFolded ? SIDE_EDGE : SIDE_NARROW);
 const TEST = !!process.env.ROVE_TEST;
+const TEST_FOCUS = TEST && !!process.env.ROVE_TEST_FOCUS;
 
 const home = process.env.ROVE_HOME || join(process.env.LOCALAPPDATA || app.getPath("appData"), "Rove");
 mkdirSync(home, { recursive: true });
@@ -421,13 +423,15 @@ let movingWc = null; // a page going to another window: not closed by chrome.tab
 // front) loads nothing until it is looked at
 function pageView(ses = cur?.ses || rove()) {
   const view = new WebContentsView({
-    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: true, backgroundThrottling: true },
+    // focusOnNavigation: Electron gives the keyboard to every page that opens, one behind too: what was being typed
+    // in the address bar went to it, or nowhere. Rove gives it (focusTab)
+    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: true, backgroundThrottling: true, focusOnNavigation: false },
   });
   view.setBackgroundColor("#ffffff");
   return view;
 }
 // nav: a back and forward list to bring back (navOk); the tab then comes in asleep and loads it when looked at
-function newTab(url, { background = false, at = tabs.length, after = null, from = null, asleep = false, title = "", pinned = false, group, nav = null } = {}) {
+function newTab(url, { background = false, asked = true, at = tabs.length, after = null, from = null, asleep = false, title = "", pinned = false, group, nav = null } = {}) {
   // a link a page opens (from: that tab) goes after the ones it opened before, in order; one gone
   // to at once forgets the others' (Chromium's tab strip: a run of openers at a time)
   if (from) {
@@ -453,8 +457,11 @@ function newTab(url, { background = false, at = tabs.length, after = null, from 
   cluster(false);
   addPage(view);
   wire(tab);
+  const had = active?.view.webContents.isFocused();
   if (!background || (!active && !asleep)) select(tab); else { layout(); tell(); sayNow(); }
   if (!asleep) view.webContents.loadURL(tab.url).catch(() => {});
+  // (one nobody asked for just now, an extension's: only from the page, not from a menu or what is being typed)
+  if (!background && win.isFocused() && (asked || had)) focusTab();
   return tab;
 }
 
@@ -641,13 +648,8 @@ function awaitPage(tab, url) {
     if (over()) return;
     if (!there) return next();
     if (!inFront(tab)) { a.held = true; return; }
-    // nobody asked just now: the keyboard stays where it is (Electron gives it to a page that opens)
-    const wc = tab.view.webContents, at = [tab.w.win.webContents, tab.w.overlay?.webContents].find((x) => x && x === webContents.getFocusedWebContents());
-    const settled = () => { wc.off("did-navigate", settled); wc.off("did-fail-load", settled); if (at && tab.again === a && !at.isDestroyed() && wc.isFocused()) at.focus(); };
-    wc.prependListener("did-navigate", settled); // before the tab's own, which ends `again`
-    wc.prependListener("did-fail-load", settled);
     a.loading = true;
-    wc.loadURL(url).catch(() => {});
+    tab.view.webContents.loadURL(url).catch(() => {});
   };
   a.look = () => { if (!a.held) return; a.held = false; a.tries = 0; ask(); };
   next();
@@ -738,7 +740,7 @@ function wire(tab) {
   on("did-stop-loading", () => { if (!own()) return; tab.loading = false; tell(); if (!tab.reader) lookReadable(tab); });
   // a click into the other of two side by side puts it in front
   const front = () => { if (own() && tab !== active && splitShown() && (split.a === tab || split.b === tab)) { active = tab; layout(); tell(); } };
-  on("focus", front);
+  on("focus", () => { front(); win.webContents.send("rove:page-focus"); });
   on("input-event", (_e, i) => {
     if (i.type === "mouseDown") front();
     if (activates(i)) tab.input = Date.now(); // what lets the page open a window
@@ -1404,6 +1406,8 @@ function hideOverlay(moving) {
   win?.webContents.send("rove:overlay-closed", was);
   if (!view) return;
   view.webContents.send("rove:overlay", null, fades);
+  // the keys were in it: the page (on a new tab the address bar) has them again, as in Chrome
+  if (view.webContents.isFocused()) focusTab();
   clearTimeout(view.leaving);
   if (fades) view.leaving = setTimeout(() => { if (view.webContents && !view.webContents.isDestroyed()) view.setVisible(false); }, OVERLAY_LEAVES);
   else view.setVisible(false);
@@ -1458,8 +1462,8 @@ function toTab(id) {
   const w = windows.find((x) => !x.gone && x.tabs.some((t) => t.id === id));
   const t = w?.tabs.find((x) => x.id === id);
   if (!t) return false;
-  if (w === cur) select(t);
-  else { within(w, () => select(t)); if (w.win.isMinimized()) w.win.restore(); w.win.focus(); tell(); }
+  if (w === cur) { select(t); focusTab(); }
+  else { if (w.win.isMinimized()) w.win.restore(); w.win.focus(); within(w, () => { select(t); focusTab(); }); }
   return true;
 }
 
@@ -1687,6 +1691,8 @@ function messages() {
   on("rove:focus-page", () => active?.view.webContents.focus());
   on("rove:find-left", () => { if (!findOpen) active?.view.webContents.focus(); }); // not when it was opened again meanwhile
   on("rove:focus-tab", focusTab);
+  // a window's bar is up. Its page has the keys from here on, unless a menu was asked for meanwhile
+  on("rove:ready", () => { if (!overlayOn && win.isFocused()) focusTab(); });
   on("rove:suggest", (text, rect, fill) => {
     const typed = String(text || ""), inline = fill ? completion(typed) : "";
     const items = suggestions(typed, inline);
@@ -3074,7 +3080,10 @@ function startExtensions(ses) {
       createTab(details) {
         const w = windowFor(details.windowId);
         if (!w) { const n = createWindow({ urls: [details.url || HOME_PAGE] }); return [n.tabs[0].view.webContents, n.win]; }
-        const t = within(w, () => newTab(details.url || HOME_PAGE, { background: details.active === false }));
+        const pop = BrowserWindow.getFocusedWindow(), own = pop?.getParentWindow() === w.win && pop.webContents.getURL().startsWith(`chrome-extension://${details.by}/`);
+        const t = within(w, () => newTab(details.url || HOME_PAGE, { background: details.active === false, asked: false, at: details.index, pinned: details.pinned }));
+        // from its popup: that shuts, as in Chrome, and the page has the keys
+        if (details.active !== false && own) { w.win.focus(); within(w, focusTab); }
         return [t.view.webContents, w.win];
       },
       // told back of our own select() too: that one is in front already
@@ -3094,7 +3103,15 @@ function startExtensions(ses) {
       },
       // also told when a window has closed (then it is gone already)
       removeWindow(bw) { if (!bw.isDestroyed() && (extPopups.has(bw) || windows.some((w) => w.win === bw && !w.gone))) bw.close(); },
-      assignTabDetails(details, wc) { const t = tabOf(wc); if (t) Object.assign(details, { pinned: !!t.pinned, discarded: !!t.asleep }); },
+      // the library writes one front tab for all the windows and numbers whatever it finds: both are read here
+      // each time it tells them, its own writing looked past
+      assignTabDetails(details, wc) {
+        const t = tabOf(wc);
+        if (!t) return;
+        Object.assign(details, { pinned: !!t.pinned, discarded: !!t.asleep }, t.asleep && { title: t.title, url: t.url });
+        const live = (get) => ({ get, set() {}, enumerable: true });
+        Object.defineProperties(details, { index: live(() => t.w.tabs.indexOf(t)), active: live(() => t === (t.w === cur ? active : t.w.active)) });
+      },
     },
   });
 }
@@ -3219,8 +3236,9 @@ function createWindow({ priv = false, restore = null, urls = [], tab = null, at 
   win.loadURL("rove://ui/index.html");
   // a test window is drawn (a hidden one draws no pages) but cannot be seen,
   // clicked or found in the taskbar
-  if (TEST) { win.setSkipTaskbar(true); win.setOpacity(0); win.setIgnoreMouseEvents(true); win.setFocusable(false); }
-  bw.once("ready-to-show", () => { if (TEST) bw.showInactive(); else bw.show(); });
+  // (TEST_FOCUS: it has the keyboard, off every screen)
+  if (TEST) { win.setSkipTaskbar(true); win.setOpacity(0); if (TEST_FOCUS) win.setPosition(-20000, -20000); else { win.setIgnoreMouseEvents(true); win.setFocusable(false); } }
+  bw.once("ready-to-show", () => { if (TEST && !TEST_FOCUS) bw.showInactive(); else bw.show(); });
 
   if (tab) putTab(tab, w);
   else if (restore) {
@@ -3245,7 +3263,7 @@ function createWindow({ priv = false, restore = null, urls = [], tab = null, at 
   bw.on("enter-full-screen", here(() => { layout(); tell(); }));
   bw.on("leave-full-screen", here(() => { fullTab = null; layout(); tell(); }));
   bw.on("blur", here(() => { if (overlayOn?.kind === "suggest") hideOverlay(); }));
-  bw.on("focus", here(() => { if (!priv) lastNormal = w; checkDefault(); })); // back from Windows' settings
+  bw.on("focus", here(() => { if (!priv) lastNormal = w; checkDefault(); win.webContents.send("rove:window-focus"); })); // (checkDefault: back from Windows' settings)
   bw.on("close", here((e) => {
     if (!quitting && priv && tabs.length > 1 && !w.sure && askClose) {
       e.preventDefault();
@@ -3349,6 +3367,7 @@ function moveToWindow(tab, w, at = null) {
   atOnce(() => putTab(tab, w, at));
   if (!from.tabs.length) from.win.close();
   w.win.focus();
+  within(w, focusTab);
 }
 // a tab dragged out of the strip and let go at (x, y) on the screen: into another
 // window's tabs under it, else a new window there (a window's only tab moves the window)

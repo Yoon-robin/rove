@@ -12,7 +12,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP = join(HERE, "..");
-const { default: steps, before } = await import(pathToFileURL(process.argv[2]).href);
+// one that needs the real keyboard focus exports env = { ROVE_TEST_FOCUS: "1" } (all.mjs --focus)
+const { default: steps, before, env: more } = await import(pathToFileURL(process.argv[2]).href);
 const home = mkdtempSync(join(tmpdir(), "rove-test-"));
 // a port that is free: tests run side by side, and two on one random port talked to the same Rove
 const port = await new Promise((r) => { const s = createServer().listen(0, "127.0.0.1", () => { const { port: p } = s.address(); s.close(() => r(p)); }); });
@@ -20,7 +21,7 @@ const port = await new Promise((r) => { const s = createServer().listen(0, "127.
 // ROVE_ARG: one more switch for Electron (spell-offline.mjs: --log-net-log=…)
 const extra = process.env.ROVE_ARG ? [process.env.ROVE_ARG] : [];
 const exe = process.env.ROVE_EXE || join(APP, "node_modules", "electron", "dist", "electron.exe");
-const env = { ...process.env, ROVE_TEST: "1", ROVE_HOME: home, ROVE_START: process.env.ROVE_START || "" };
+const env = { ...process.env, ROVE_TEST: "1", ROVE_HOME: home, ROVE_START: process.env.ROVE_START || "", ...more };
 await before?.(home, async (ms) => {
   const c = spawn(exe, process.env.ROVE_EXE ? extra : [...extra, APP], { env, stdio: "ignore" }), gone = new Promise((r) => c.once("exit", r));
   await new Promise((r) => setTimeout(r, ms)); c.kill(); await gone;

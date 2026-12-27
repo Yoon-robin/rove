@@ -51,7 +51,27 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
   // library sends an event only to the listeners there are, and a worker adds its own as it comes up
   const { router } = api.ctx, held = [];
   router.sendEvent = (...event) => { held.push(event); };
-  const tellHeld = () => { delete router.sendEvent; for (const event of held) router.sendEvent(...event); };
+  const tellHeld = () => { router.sendEvent = told; for (const event of held) told(...event); };
+  // Chrome puts a worker to sleep 30 s after the last it was told. Electron does not count what the library tells it:
+  // one whose button was pressed 29 s after it came up went a second later, its work half done
+  const told = (to, name, ...args) => {
+    Object.getPrototypeOf(router).sendEvent.call(router, to, name, ...args);
+    for (const l of router.listeners.get(name) || []) if (l.type === "service-worker" && (!to || to === l.extensionId)) {
+      ses.serviceWorkers.startWorkerForScope(`chrome-extension://${l.extensionId}/`).then((worker) => worker.startTask().end()).catch(() => {}); // (one that does not come up: the library has said so)
+    }
+  };
+
+  // the library looks past these two: an extension's popup was told of the tab last chosen in any window. The current
+  // window is the one the page asking is in; a popup's and a worker's, the window last used
+  const { ctx } = api, query = api.api.tabs.query.bind(api.api.tabs), create = api.api.tabs.create.bind(api.api.tabs);
+  router.handle("tabs.create", (event, details) => create(event, { ...details, by: event.extension.id })); // (whose popup shuts: main.cjs createTab)
+  router.handle("tabs.query", (event, { currentWindow, lastFocusedWindow, ...info } = {}) => {
+    const last = ctx.store.lastFocusedWindowId, own = ctx.store.tabToWindow.get(event.sender)?.id ?? last;
+    if (info.windowId === -2 /* chrome.windows.WINDOW_ID_CURRENT */) info.windowId = own;
+    return query(event, info)
+      .filter((t) => (currentWindow == null || currentWindow === (t.windowId === own)) && (lastFocusedWindow == null || lastFocusedWindow === (t.windowId === last)))
+      .sort((a, b) => a.windowId - b.windowId || a.index - b.index);
+  });
 
   // the library would load every installed one and look for updates before that (then none for
   // 5 hours): Rove loads the ones not turned off, then looks

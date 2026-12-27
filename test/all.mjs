@@ -1,8 +1,8 @@
-// node test/all.mjs [name ...] [--clipboard] [--offline]: every test in test/, one after another
+// node test/all.mjs [name ...] [--clipboard] [--focus] [--offline]: every test in test/, one after another
 // (each starts its own hidden Rove), then what failed. A test whose first line says
 // "node test/drive.mjs" runs through the driver; the others (update, setup-sig) run on their own; *.steps.mjs are steps another test runs.
 // Left out unless asked: tests that write the PC's own clipboard (--clipboard: only with nobody
-// at the PC), and with --offline those whose first lines say they use the network.
+// at the PC) or take its keyboard (--focus: the same), and with --offline those whose first lines say they use the network.
 // Not here: setup-*.ps1 (they install and remove Rove for real). Exit code 1 if anything failed.
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -12,7 +12,7 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const args = process.argv.slice(2);
 const named = args.filter((a) => !a.startsWith("--")).map((a) => a.replace(/\.mjs$/, ""));
-const withClipboard = args.includes("--clipboard"), offline = args.includes("--offline");
+const withClipboard = args.includes("--clipboard"), withFocus = args.includes("--focus"), offline = args.includes("--offline");
 
 // lists.bin is made, not kept in git: without it blocking, GPC and the tracking tails are all off
 // and privacy.mjs and the like fail line after line for that one reason
@@ -24,6 +24,7 @@ let oks = 0;
 for (const f of tests) {
   const src = readFileSync(join(here, f), "utf8"), head = src.split("\n").filter((l) => l.startsWith("//")).slice(0, 10).join(" ");
   if (!withClipboard && /clipboard\.write|CLIP\.write|passCopy/.test(src)) { skipped.push(`${f} (클립보드)`); continue; }
+  if (!withFocus && /ROVE_TEST_FOCUS/.test(src)) { skipped.push(`${f} (진짜 초점)`); continue; }
   if (offline && /network|example\.com/i.test(head) && !/no network/i.test(head)) { skipped.push(`${f} (네트워크)`); continue; }
   const viaDriver = /^\/\/ node test\/drive\.mjs/.test(src);
   const t0 = Date.now();

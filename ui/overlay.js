@@ -113,12 +113,13 @@ rove.on("rove:overlay", (what, moving) => {
   if (what?.kind !== "pass") stopTick();
   if (what?.kind === "site" && was !== "site") { siteSure = false; siteMsg = null; siteKey = ""; }
   if (what?.kind === "tabs" && was !== "tabs") { tq = ""; tsel = 0; }
-  if (what?.kind === "drawer" && was !== "drawer") { importing = null; importMsg = null; renaming = null; }
+  if (what?.kind === "drawer" && was !== "drawer") { importing = null; importMsg = null; renaming = null; seek = !!what.keyed; }
   if (what && what.kind !== was && !(MENUS.includes(was) && MENUS.includes(what.kind))) hand = !what.keyed; // from box to box: how it was pressed there
   if (what?.importing) importing = true; // the first run's 가져오기: straight to the browsers list
   if (what?.kind === "share" && was !== "share") { shareFrom = what.screens.length ? "screens" : "windows"; sharePick = null; shareSound = true; }
   if (what) draw(); else clear(moving);
 });
+let seek = false; // a drawer opened by key: its search is typed in at once, as in Chrome's history
 const shut = () => rove.send("rove:overlay", null, hand && !calm.matches); // by hand it may take its leave
 
 function draw() {
@@ -858,8 +859,9 @@ async function drawDrawer() {
   const q = root.querySelector("#q");
   if (q) {
     q.addEventListener("input", () => { query = q.value; draw(); });
-    if (keepFocus) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); }
+    if (keepFocus) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } else if (seek) { q.focus(); q.select(); }
   }
+  seek = false;
   root.querySelectorAll(".item[data-url]").forEach((el) => el.addEventListener("mouseup", (e) => {
     if (e.target.closest("button")) return;
     if (e.button === 0 || e.button === 1) rove.send("rove:open", el.dataset.url, e.button === 1 || e.ctrlKey);

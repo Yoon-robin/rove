@@ -1,9 +1,10 @@
 // Rove's own files in its data folder (main.cjs load/save): JSON, written whole through a
 // temporary file so a crash mid-write leaves the last good one.
-use std::{fs, path::{Path, PathBuf}};
+use std::{fs, path::{Path, PathBuf}, time::SystemTime};
 
 use serde_json::Value;
 
+#[derive(Clone)]
 pub struct Store(PathBuf);
 
 impl Store {
@@ -14,6 +15,11 @@ impl Store {
 
     pub fn load(&self, name: &str) -> Value {
         fs::read(self.0.join(name)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null)
+    }
+
+    // when the file was last written (None: there is none)
+    pub fn changed(&self, name: &str) -> Option<SystemTime> {
+        fs::metadata(self.0.join(name)).and_then(|m| m.modified()).ok()
     }
 
     pub fn save(&self, name: &str, v: &Value) {

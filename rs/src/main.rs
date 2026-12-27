@@ -3,20 +3,29 @@
 // rove.send/ask/on that preload.cjs gives it under Electron. Ported from main.cjs so far:
 // tabs (kept and brought back, asleep until looked at), the address bar, back/forward/reload/
 // stop/home, the new tab page, private windows, shortcuts, zoom (kept per site), find, full
-// screen, sound on and off, site icons, reopening closed tabs, and the see-through layer over
-// the window (ui/overlay.html) with ≡, its 설정 and 검색엔진, 단축키 and 탭 찾기.
+// screen, sound on and off, site icons, reopening closed tabs, history, bookmarks and the
+// address bar's suggestions (records.rs), and the see-through layer over the window
+// (ui/overlay.html) with ≡, its 설정 and 검색엔진, 단축키, 탭 찾기 and the history and bookmark drawers.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod address;
 mod engine;
+mod import;
 mod keys;
+mod records;
 mod store;
 
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant, SystemTime},
+};
 
 use address::{ENGINES, HOME};
-use engine::{Env, Guard, Rules};
+use engine::{Ask, Env, Guard, Rules};
 use keys::{Action, Mods};
+use records::{OpenTab, Records};
 use serde_json::{json, Value};
 use store::Store;
 use tao::{
@@ -27,7 +36,7 @@ use tao::{
 };
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{
-    core::{Interface, BOOL, HSTRING},
+    core::{Interface, BOOL, HSTRING, PWSTR},
     Win32::{
         Foundation::HWND,
         UI::{
@@ -42,8 +51,12 @@ const TOP: f64 = 84.0; // tab strip 40 + toolbar 44, as main.cjs
 const FIND: f64 = 44.0; // the find row under the toolbar, while open
 const BAR: &str = "rove://ui/index.html";
 const OVER: &str = "rove://ui/overlay.html";
-// what the layer draws so far (overlay.js); the rest wait for what they show (history, RobinPass, …)
-const OVER_KINDS: [&str; 5] = ["menu", "settings", "search", "keys", "tabs"];
+// what the layer draws so far (overlay.js); the rest wait for what they show (downloads, RobinPass, …)
+const OVER_KINDS: [&str; 7] = ["menu", "settings", "search", "keys", "tabs", "suggest", "drawer"];
+const DRAWERS: [&str; 2] = ["history", "bookmarks"];
+const SUGGEST_ROW: usize = 36; // overlay.html's, and 8 around them
+const UNDO: Duration = Duration::from_secs(20); // a tile taken off is offered back this long
+const HIDDEN_KEPT: usize = 500;
 const ZOOMS: [f64; 17] = [0.25, 0.33, 0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 4.0, 5.0];
 const CLOSED_KEPT: usize = 25;
 
@@ -77,13 +90,15 @@ enum Ev {
     OverBlur,
     Title(u32, String),
     Load(u32, bool, String),
+    Landed(u32, String, bool), // a page come to (true: the engine's error page in its place)
+    Moved(u32, String),        // a move inside the page (#, pushState)
     Open(String),
-    Go(u32, String),
+    Asked(u32, Ask, String),
     Key(Action),
     Found(u32),
     Full(u32),
     Sound,
-    Icon(u32, Option<String>),
+    Icon(u32, String, Option<String>), // the page it is of
     Zoomed,
 }
 
@@ -100,7 +115,16 @@ struct Tab {
     title: String,
     url: String,
     loading: bool,
+    failed: bool, // the engine's error page is shown for url
     icon: Option<String>,
+}
+
+// what new tab pages are drawn from, but for the records
+#[derive(Default)]
+struct NewTab {
+    engine: &'static str,
+    hidden: Vec<String>,
+    undo: Option<(String, Instant)>,
 }
 
 struct App {
@@ -123,7 +147,12 @@ struct App {
     find_open: bool,
     find_words: String,
     full_tab: bool, // a page's own full screen (a video): the bar is gone too
-    engine_name: Rc<Cell<&'static str>>, // what new tab pages say they search with
+    new_tab_page: Rc<RefCell<NewTab>>,
+    records: Rc<RefCell<Records>>,
+}
+
+fn now() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
 fn err(e: windows::core::Error) -> wry::Error {
@@ -168,7 +197,7 @@ fn main() -> wry::Result<()> {
             .with_incognito(private)
             .build_as_child(&window)?
     };
-    let bar = Guard::new(&top.webview(), &env, Rules { ui: ui.clone(), top: true, newtab: Box::new(String::new), go: Box::new(|_| {}) }).map_err(err)?;
+    let bar = Guard::new(&top.webview(), &env, Rules { ui: ui.clone(), top: true, newtab: Box::new(String::new), ask: Box::new(|_, _| {}) }).map_err(err)?;
     hook_keys(&top, &proxy, true).map_err(err)?;
     bar.open(BAR);
     top.load_url(BAR)?;
@@ -191,7 +220,7 @@ fn main() -> wry::Result<()> {
             .with_incognito(private)
             .build_as_child(&window)?
     };
-    let over_guard = Guard::new(&over.webview(), &env, Rules { ui: ui.clone(), top: true, newtab: Box::new(String::new), go: Box::new(|_| {}) }).map_err(err)?;
+    let over_guard = Guard::new(&over.webview(), &env, Rules { ui: ui.clone(), top: true, newtab: Box::new(String::new), ask: Box::new(|_, _| {}) }).map_err(err)?;
     hook_keys(&over, &proxy, false).map_err(err)?;
     unsafe {
         // clicked away from (or the window left): closed, as main.cjs's overlay blur
@@ -202,11 +231,13 @@ fn main() -> wry::Result<()> {
     over_guard.open(OVER);
     over.load_url(OVER)?;
 
+    let records = Rc::new(RefCell::new(Records::new(store.clone())));
     let mut app = App {
         window, top, _bar: bar, over, _over: over_guard, over_on: None, tabs: Vec::new(), active: None, next: 1, private, env, ui, proxy, store, settings,
-        closed: Vec::new(), find_open: false, find_words: String::new(), full_tab: false, engine_name: Rc::new(Cell::new("")),
+        closed: Vec::new(), find_open: false, find_words: String::new(), full_tab: false, new_tab_page: Default::default(), records,
     };
-    app.engine_name.set(app.engine().1);
+    app.new_tab_page.borrow_mut().engine = app.engine().1;
+    app.new_tab_page.borrow_mut().hidden = app.settings["hiddenSites"].as_array().map(|a| a.iter().filter_map(|h| h.as_str().map(String::from)).collect()).unwrap_or_default();
     // last time's tabs (a private window starts empty; ≡ 설정 › 지난 탭으로 시작 off: none), asleep but the one that was in front
     let kept = if private || !app.start_last() { Value::Null } else { app.store.load("tabs.json") };
     let urls: Vec<String> = kept["urls"].as_array().map(|a| a.iter().filter_map(|u| u.as_str().map(String::from)).collect()).unwrap_or_default();
@@ -228,6 +259,7 @@ fn main() -> wry::Result<()> {
     event_loop.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
+            Event::LoopDestroyed => app.records.borrow_mut().flush(),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             Event::WindowEvent { event: WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }, .. } => app.layout(),
             Event::UserEvent(ev) => {
@@ -238,6 +270,13 @@ fn main() -> wry::Result<()> {
                     *flow = ControlFlow::Exit;
                 }
             }
+            _ => {}
+        }
+        // history waiting to be written: woken for it
+        let due = app.records.borrow().due();
+        match due {
+            Some(at) if at <= Instant::now() => app.records.borrow_mut().flush(),
+            Some(at) if *flow == ControlFlow::Wait => *flow = ControlFlow::WaitUntil(at),
             _ => {}
         }
     });
@@ -319,7 +358,7 @@ impl App {
     fn add_asleep(&mut self, url: &str, title: String) {
         let id = self.next;
         self.next += 1;
-        self.tabs.push(Tab { id, view: None, title, url: url.into(), loading: false, icon: None });
+        self.tabs.push(Tab { id, view: None, title, url: url.into(), loading: false, failed: false, icon: None });
     }
 
     fn new_tab(&mut self, url: &str) -> wry::Result<()> {
@@ -344,13 +383,19 @@ impl App {
             .with_visible(false)
             .build_as_child(&self.window)?;
         let private = self.private;
-        let name = self.engine_name.clone();
+        let (page, records) = (self.new_tab_page.clone(), self.records.clone());
         let guard = Guard::new(&web.webview(), &self.env, Rules {
             ui: self.ui.clone(),
             top: false,
-            newtab: Box::new(move || json!({ "engine": name.get(), "private": private, "sites": [], "links": [] }).to_string()),
-            // the new tab page's search box: go?q= is taken, not loaded (as main.cjs's will-navigate)
-            go: Box::new(move |q| { let _ = p4.send_event(Ev::Go(id, q)); }),
+            // a private window's: no sites gone to
+            newtab: Box::new(move || {
+                let page = page.borrow();
+                let sites = if private { json!([]) } else { records.borrow_mut().top_sites(&page.hidden) };
+                let undo = page.undo.as_ref().filter(|(_, at)| !private && at.elapsed() < UNDO).map_or("", |(host, _)| host.as_str());
+                json!({ "engine": page.engine, "private": private, "sites": sites, "links": [], "undo": undo }).to_string()
+            }),
+            // its search box and tiles: taken, not loaded (as main.cjs's will-navigate)
+            ask: Box::new(move |ask, words| { let _ = p4.send_event(Ev::Asked(id, ask, words)); }),
         }).map_err(err)?;
         hook_keys(&web, &self.proxy, false).map_err(err)?;
         let find = self.hook_page(&web, id).map_err(err)?;
@@ -371,6 +416,24 @@ impl App {
             w.Settings()?.SetAreDevToolsEnabled(true)?;
             let q = p();
             w.add_ContainsFullScreenElementChanged(&ContainsFullScreenElementChangedEventHandler::create(Box::new(move |_, _| { let _ = q.send_event(Ev::Full(id)); Ok(()) })), &mut token)?;
+            let q = p();
+            w.add_ContentLoading(&ContentLoadingEventHandler::create(Box::new(move |sender, args| {
+                let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+                let mut failed = BOOL(0);
+                args.IsErrorPage(&mut failed)?;
+                let _ = q.send_event(Ev::Landed(id, source(&sender)?, failed.as_bool()));
+                Ok(())
+            })), &mut token)?;
+            let q = p();
+            w.add_SourceChanged(&SourceChangedEventHandler::create(Box::new(move |sender, args| {
+                let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+                let mut new_page = BOOL(0);
+                args.IsNewDocument(&mut new_page)?;
+                if !new_page.as_bool() {
+                    let _ = q.send_event(Ev::Moved(id, source(&sender)?));
+                }
+                Ok(())
+            })), &mut token)?;
             let w8 = w.cast::<ICoreWebView2_8>()?;
             let q = p();
             w8.add_IsDocumentPlayingAudioChanged(&IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |_, _| { let _ = q.send_event(Ev::Sound); Ok(()) })), &mut token)?;
@@ -380,10 +443,10 @@ impl App {
             let q = p();
             w.cast::<ICoreWebView2_15>()?.add_FaviconChanged(&FaviconChangedEventHandler::create(Box::new(move |sender, _| {
                 let Some(sender) = sender else { return Ok(()) };
-                let q = q.clone();
+                let (q, url) = (q.clone(), source(&sender)?);
                 sender.cast::<ICoreWebView2_15>()?.GetFavicon(COREWEBVIEW2_FAVICON_IMAGE_FORMAT_PNG, &GetFaviconCompletedHandler::create(Box::new(move |hr, s| {
                     let png = s.filter(|_| hr.is_ok()).map(|s| read_all(&s)).filter(|b| !b.is_empty() && b.len() < 200_000);
-                    let _ = q.send_event(Ev::Icon(id, png.map(|b| format!("data:image/png;base64,{}", base64(&b)))));
+                    let _ = q.send_event(Ev::Icon(id, url.clone(), png.map(|b| format!("data:image/png;base64,{}", base64(&b)))));
                     Ok(())
                 })))?;
                 Ok(())
@@ -461,7 +524,7 @@ impl App {
     // the keyboard taken elsewhere closes the layer (main.cjs: its blur), but for what is drawn
     // under the address bar; its own LostFocus is for the window left
     fn blur_over(&mut self) {
-        if !matches!(self.over_on.as_ref().and_then(|w| w["kind"].as_str()), None | Some("suggest" | "peek")) {
+        if self.over_has_keys() {
             self.hide_over();
         }
     }
@@ -669,7 +732,7 @@ impl App {
             })).collect::<Vec<_>>(),
             "active": self.active,
             "canBack": back, "canForward": forward,
-            "starred": false, "zoom": (self.zoom_of() * 100.0).round(), "findOpen": self.find_open,
+            "starred": self.front().is_some_and(|t| self.records.borrow_mut().is_starred(&t.url)), "zoom": (self.zoom_of() * 100.0).round(), "findOpen": self.find_open,
             "downloads": [], "full": self.full_tab, "version": env!("CARGO_PKG_VERSION"), "update": null, "ask": null,
             "block": { "ready": false, "on": false, "site": "", "siteOn": false, "count": 0 },
             "isDefault": true, "pass": null, "sleep": false,
@@ -695,12 +758,11 @@ impl App {
     // given the keyboard but for what is drawn under the address bar as it is typed in
     fn show_over(&mut self, what: Value) {
         let kind = what["kind"].as_str().unwrap_or("").to_string();
-        if !OVER_KINDS.contains(&kind.as_str()) {
+        if !OVER_KINDS.contains(&kind.as_str()) || kind == "drawer" && !what["panel"].as_str().is_some_and(|p| DRAWERS.contains(&p)) {
             return;
         }
-        let unfocused = |w: &Option<Value>| matches!(w.as_ref().map(|w| w["kind"].as_str()), None | Some(Some("suggest" | "peek" | "splitdrop")));
         // focused again while it has the keyboard, it loses it a moment (wry's focus) and closes
-        let had_keys = !unfocused(&self.over_on);
+        let had_keys = self.over_has_keys();
         self.over_on = Some(what.clone());
         self.layout();
         unsafe {
@@ -713,9 +775,14 @@ impl App {
             eprintln!("rove: {e}");
         }
         self.emit_to(From::Over, "rove:overlay", json!([what]));
-        if !had_keys && !unfocused(&self.over_on) {
+        if !had_keys && self.over_has_keys() {
             let _ = self.over.focus();
         }
+    }
+
+    // the layer open with the keyboard in it: all but what is drawn while the address bar is typed in
+    fn over_has_keys(&self) -> bool {
+        !matches!(self.over_on.as_ref().and_then(|w| w["kind"].as_str()), None | Some("suggest" | "peek" | "splitdrop"))
     }
 
     fn hide_over(&mut self) {
@@ -779,9 +846,103 @@ impl App {
             Action::NewPrivate => self.new_private(),
             Action::Print => self.print(),
             Action::SavePage => self.save_page(),
+            Action::Star => self.star(),
+            Action::StarAll => {
+                self.records.borrow_mut().star_all(self.tabs.iter().map(|t| (t.url.as_str(), t.title.as_str())), now());
+                self.tell();
+            }
+            Action::History => self.show_over(json!({ "kind": "drawer", "panel": "history", "keyed": true })),
+            Action::Bookmarks => self.show_over(json!({ "kind": "drawer", "panel": "bookmarks", "keyed": true })),
             Action::DevTools => { if let Some(v) = self.front_view() { unsafe { v.web.webview().OpenDevToolsWindow() }.map_err(err)? } }
         }
         Ok(())
+    }
+
+    // the page in front, on or off the bookmarks
+    fn star(&mut self) {
+        if let Some(t) = self.front() {
+            self.records.borrow_mut().star(&t.url, &t.title, now());
+        }
+        self.tell();
+    }
+
+    // the kinds turned off in 설정 › 검색엔진 › 주소창 추천
+    fn suggest_off(&self) -> Vec<&str> {
+        self.settings["suggestOff"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default()
+    }
+
+    // typed in the address bar (rect: where it is): the rows for the bar and for the layer under
+    // it. fill: the rest of a site's name may be filled in.
+    fn suggest(&mut self, text: &str, rect: &Value, fill: bool) {
+        let (inline, rows) = {
+            let (off, mut records) = (self.suggest_off(), self.records.borrow_mut());
+            let inline = if fill { records.completion(text, &off) } else { None };
+            let tabs: Vec<OpenTab> = self.tabs.iter().filter(|t| Some(t.id) != self.active)
+                .map(|t| OpenTab { id: t.id, url: &t.url, title: &t.title, icon: t.icon.as_deref() }).collect();
+            let rows = records.suggestions(text, inline.as_deref(), &tabs, &off, self.engine().2);
+            (inline, rows)
+        };
+        self.emit("rove:suggested", json!([rows, text, inline.unwrap_or_default()]));
+        if !rows.is_empty() {
+            let at = json!({ "x": rect["x"], "y": rect["y"], "width": rect["width"], "height": 8 + rows.len() * SUGGEST_ROW });
+            self.show_over(json!({ "kind": "suggest", "items": rows, "sel": 0, "typed": text, "rect": at }));
+        } else if self.over_on.as_ref().is_some_and(|w| w["kind"] == "suggest") {
+            self.hide_over();
+        }
+    }
+
+    // a tile off the new tab page, or back on it
+    fn show_tile(&mut self, host: &str, yes: bool) -> wry::Result<()> {
+        if self.private || host.is_empty() || host.len() > 260 || !host.chars().all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c)) {
+            return Ok(());
+        }
+        let hidden = {
+            let mut page = self.new_tab_page.borrow_mut();
+            page.hidden.retain(|h| h != host);
+            if !yes {
+                page.hidden.push(host.into());
+            }
+            let over = page.hidden.len().saturating_sub(HIDDEN_KEPT);
+            page.hidden.drain(..over);
+            page.undo = (!yes).then(|| (host.to_string(), Instant::now()));
+            json!(page.hidden)
+        };
+        self.settings["hiddenSites"] = hidden;
+        self.save_settings();
+        self.reload_new_tabs()
+    }
+
+    fn reload_new_tabs(&self) -> wry::Result<()> {
+        for t in &self.tabs {
+            if let (Some(v), true) = (&t.view, t.url == HOME) {
+                v.guard.open(HOME);
+                v.web.reload()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn import_sources(&self) -> Vec<import::Source> {
+        let dir = |name: &str| std::env::var_os("ROVE_IMPORT_ROOT").or_else(|| std::env::var_os(name)).map(PathBuf::from);
+        match (dir("LOCALAPPDATA"), dir("APPDATA")) {
+            (Some(local), Some(roaming)) => import::sources(&local, &roaming),
+            _ => Vec::new(),
+        }
+    }
+
+    // the drawer's 가져오기: the browsers there are, and one of them brought in
+    fn import_from(&self) -> Value {
+        let mut records = self.records.borrow_mut();
+        self.import_sources().iter().map(|s| {
+            let fresh = s.list.iter().filter(|(url, _)| !records.is_starred(url)).count();
+            json!({ "id": s.id, "name": s.name, "count": s.list.len(), "fresh": fresh })
+        }).collect()
+    }
+    fn import(&self, id: &str) -> Value {
+        let Some(from) = self.import_sources().into_iter().find(|s| s.id == id) else { return json!({ "error": "찾지 못했어요" }) };
+        let added = self.records.borrow_mut().add_bookmarks(&from.list, now());
+        self.tell();
+        json!({ "ok": true, "added": added, "name": from.name })
     }
 
     // the engine's own print preview and save-as window, as Electron Rove's print() and savePageAs
@@ -820,14 +981,8 @@ impl App {
         let m = self.settings.as_object_mut().unwrap();
         if k.is_empty() { m.remove(key); } else { m.insert(key.into(), json!(k)); }
         self.save_settings();
-        self.engine_name.set(self.engine().1);
-        // a new tab page's field says the engine
-        for t in &self.tabs {
-            if let (Some(v), true) = (&t.view, t.url == HOME) {
-                v.guard.open(HOME);
-                v.web.reload()?;
-            }
-        }
+        self.new_tab_page.borrow_mut().engine = self.engine().1;
+        self.reload_new_tabs()?; // a new tab page's field says the engine
         self.tell();
         Ok(())
     }
@@ -852,9 +1007,7 @@ impl App {
     fn on(&mut self, ev: Ev) -> wry::Result<()> {
         match ev {
             Ev::Title(id, title) => {
-                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
-                    t.title = title;
-                }
+                self.set_title(id, title);
                 self.tell();
             }
             Ev::Load(id, started, url) => {
@@ -867,15 +1020,41 @@ impl App {
                 }
                 if !started {
                     self.keep_zoom(id);
+                    // a page with the title of the one before it, or none, says nothing of it on the way
+                    let mut title = PWSTR::null();
+                    if let Some(v) = self.tab(id).and_then(|t| t.view.as_ref()) {
+                        unsafe { v.web.webview().DocumentTitle(&mut title) }.map_err(err)?;
+                        self.set_title(id, engine::text(title));
+                    }
+                }
+                self.tell();
+            }
+            Ev::Landed(id, url, failed) => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    t.failed = failed;
+                }
+                if !failed && !self.private {
+                    self.records.borrow_mut().visit(&url, now());
+                }
+            }
+            Ev::Moved(id, url) => {
+                let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else { return Ok(()) };
+                t.url = url;
+                if !self.private {
+                    let mut records = self.records.borrow_mut();
+                    records.visit(&t.url, now());
+                    records.rename_last(&t.url, &t.title);
                 }
                 self.tell();
             }
             Ev::Open(url) => self.new_tab(&url)?,
             // taken from the tab's own new tab page only: a web page sent there gets nothing (main.cjs's will-navigate)
-            Ev::Go(id, q) => {
+            Ev::Asked(id, ask, words) => {
                 if self.tab(id).is_some_and(|t| t.url == HOME) {
-                    self.select(id);
-                    self.go(&q, None)?;
+                    match ask {
+                        Ask::Go => { self.select(id); self.go(&words, None)? }
+                        Ask::Hide | Ask::Show => self.show_tile(&words, ask == Ask::Show)?,
+                    }
                 }
             }
             Ev::Key(a) => self.key(a)?,
@@ -903,10 +1082,13 @@ impl App {
                 self.tell();
             }
             Ev::Sound | Ev::Zoomed => self.tell(),
-            Ev::Icon(id, icon) => {
-                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
-                    t.icon = icon;
+            Ev::Icon(id, url, icon) => {
+                // the site left meanwhile: not the next one's
+                let Some(t) = self.tabs.iter_mut().find(|t| t.id == id && host(&t.url) == host(&url)) else { return Ok(()) };
+                if let (Some(icon), false) = (&icon, self.private) {
+                    self.records.borrow_mut().set_icon(&url, icon);
                 }
+                t.icon = icon;
                 self.tell();
             }
             Ev::Ipc(from, body) => self.ipc(from, &body)?,
@@ -915,6 +1097,15 @@ impl App {
             Ev::OverBlur => self.blur_over(),
         }
         Ok(())
+    }
+
+    // a page's title, in its tab and on its line in history
+    fn set_title(&mut self, id: u32, title: String) {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == id).filter(|_| !title.is_empty()) else { return };
+        if !t.failed && !self.private {
+            self.records.borrow_mut().rename_last(&t.url, &title);
+        }
+        t.title = title;
     }
 
     // a message from the top bar or the layer: { name, args, id? } (id: an ask, which wants an answer)
@@ -929,6 +1120,10 @@ impl App {
                 "rove:state" => self.state(),
                 // 탭 찾기's 닫은 탭: the last ten, newest first
                 "rove:closed" => json!(self.closed.iter().rev().take(10).collect::<Vec<_>>()),
+                "rove:history" => self.records.borrow_mut().history(arg(0).as_str().unwrap_or("")),
+                "rove:bookmarks" => self.records.borrow_mut().bookmarks(arg(0).as_str().unwrap_or("")),
+                "rove:import-from" => self.import_from(),
+                "rove:import" => self.import(arg(0).as_str().unwrap_or("")),
                 _ => Value::Null,
             };
             let view = if from == From::Bar { &self.top } else { &self.over };
@@ -950,12 +1145,37 @@ impl App {
             // a suggestion picked under the address bar: there, in a new tab, or the open tab it names
             "rove:open" => {
                 let url = arg(0).as_str().unwrap_or("").to_string();
+                self.hide_over();
                 match (arg(1), arg(2).as_u64().and_then(|n| u32::try_from(n).ok())) {
                     (Value::Bool(false) | Value::Null, Some(tab)) if self.tab(tab).is_some() => self.select(tab),
                     (Value::Bool(false) | Value::Null, _) => self.go(&url, None)?,
                     _ => self.new_tab(&url)?,
                 }
+                if from == From::Over {
+                    self.focus_tab(); // the layer had the keyboard
+                }
             }
+            "rove:suggest" => {
+                let text = arg(0).as_str().unwrap_or("").to_string();
+                self.suggest(&text, &arg(1), arg(2) == Value::Bool(true));
+            }
+            "rove:suggest-sel" => {
+                if let Some(what) = self.over_on.as_mut().filter(|w| w["kind"] == "suggest") {
+                    what["sel"] = arg(0);
+                    let what = what.clone();
+                    self.emit_to(From::Over, "rove:overlay", json!([what]));
+                }
+            }
+            "rove:star" => self.star(),
+            "rove:unstar" => { self.records.borrow_mut().unstar(arg(0).as_str().unwrap_or("")); self.tell() }
+            "rove:bookmark-rename" => {
+                if let (Some(url), Some(title)) = (arg(0).as_str(), arg(1).as_str()) {
+                    self.records.borrow_mut().rename_bookmark(url, title);
+                }
+                self.tell();
+            }
+            "rove:forget" => self.records.borrow_mut().forget(arg(0).as_str().unwrap_or("")),
+            "rove:forget-all" => self.records.borrow_mut().forget_all(),
             "rove:home" => self.go(HOME, None)?,
             "rove:reload" => self.reload(false)?,
             "rove:back" => self.history_step(true)?,
@@ -970,7 +1190,17 @@ impl App {
             "rove:find-open" => self.set_find(arg(0) == Value::Bool(true)),
             "rove:zoom" => self.zoom(arg(0).as_i64().unwrap_or(0).clamp(-1, 1) as i32),
             "rove:mute" => { if let Some(id) = id_arg() { self.mute(id) } }
-            "rove:overlay" => { let what = arg(0); if what.is_object() { self.show_over(what) } else { self.hide_over(); self.focus_tab() } }
+            // closed: the keyboard back to the tab, if the layer had it (the suggestions close as the bar is typed in)
+            "rove:overlay" => {
+                let what = arg(0);
+                if what.is_object() {
+                    self.show_over(what);
+                } else {
+                    let had_keys = self.over_has_keys();
+                    self.hide_over();
+                    if had_keys { self.focus_tab() }
+                }
+            }
             "rove:full" => self.full(),
             "rove:devtools" => { if let Some(v) = self.front_view() { unsafe { v.web.webview().OpenDevToolsWindow() }.map_err(err)? } }
             "rove:new-private" => self.new_private(),
@@ -996,6 +1226,13 @@ impl App {
         }
         Ok(())
     }
+}
+
+// the address of the page a view is on
+fn source(w: &ICoreWebView2) -> windows::core::Result<String> {
+    let mut uri = PWSTR::null();
+    unsafe { w.Source(&mut uri)? };
+    Ok(engine::text(uri))
 }
 
 fn history(view: &WebView) -> (bool, bool) {

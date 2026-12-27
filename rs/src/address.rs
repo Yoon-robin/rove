@@ -43,6 +43,37 @@ pub fn to_url(text: &str, search: &str) -> Option<String> {
     Some(format!("{search}{}", encode(t)))
 }
 
+// a web page's address (http, https)
+pub fn webby(url: &str) -> bool {
+    let starts = |s: &str| url.get(..s.len()).is_some_and(|u| u.eq_ignore_ascii_case(s));
+    starts("http://") || starts("https://")
+}
+
+// a web page's scheme, host and port, as the engine writes them (lower case, no usual port)
+pub fn origin(url: &str) -> Option<String> {
+    let scheme = url.split("://").next()?;
+    authority(url).map(|a| format!("{scheme}://{a}"))
+}
+
+fn authority(url: &str) -> Option<&str> {
+    let rest = webby(url).then(|| url.split_once("://"))??.1;
+    let a = rest.split(['/', '?', '#']).next()?;
+    Some(a.rsplit_once('@').map_or(a, |(_, host)| host)).filter(|a| !a.is_empty())
+}
+
+pub fn hostname(url: &str) -> Option<&str> {
+    let a = authority(url)?;
+    match a.find(']') {
+        Some(end) => a.get(..=end), // an IPv6 address
+        None => a.split(':').next(),
+    }
+}
+
+// a site as Rove names it: its host without www.
+pub fn site_host(url: &str) -> Option<&str> {
+    hostname(url).map(|h| h.strip_prefix("www.").unwrap_or(h)).filter(|h| !h.is_empty())
+}
+
 // encodeURIComponent
 pub fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
@@ -93,6 +124,18 @@ mod tests {
         assert_eq!(to_url("?", G), None);
         assert_eq!(to_url("https://a.b/c", G).unwrap(), "https://a.b/c");
         assert_eq!(to_url("v1.2", G).unwrap(), format!("{G}v1.2"));
+    }
+
+    #[test]
+    fn parts_of_an_address() {
+        let of = |u| (site_host(u), origin(u));
+        assert_eq!(of("https://www.a.test/x?y@z"), (Some("a.test"), Some("https://www.a.test".into())));
+        assert_eq!(of("http://me:pw@a.test:8080/"), (Some("a.test"), Some("http://a.test:8080".into())));
+        assert_eq!(of("http://[::1]:80/"), (Some("[::1]"), Some("http://[::1]:80".into())));
+        assert_eq!(hostname("https://www.a.test"), Some("www.a.test"));
+        for no in ["rove://ui/newtab.html", "about:blank", "file:///C:/x", "https://", "가나다라"] {
+            assert_eq!(of(no), (None, None), "{no}");
+        }
     }
 
     #[test]

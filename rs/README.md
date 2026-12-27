@@ -7,7 +7,7 @@ cd rs
 cargo run --release                     # 새 탭으로 시작
 cargo run --release -- example.com      # 이 주소로 시작
 cargo run --release -- --private        # 비공개 창
-cargo test                              # 주소창 해석·단축키 표·저장 시험
+cargo test                              # 주소창 해석·단축키 표·저장·기록과 즐겨찾기·추천 시험
 node test/smoke.mjs                     # 릴리스 빌드를 소리 끄고 띄워 위 막대를 직접 조작하는 시험
 cargo run --release --example scheme    # 옮기기 전 위험 확인(아래 표), 하나씩
 ```
@@ -20,12 +20,15 @@ cargo run --release --example scheme    # 옮기기 전 위험 확인(아래 표
 - 주소창(주소·검색), 뒤로·앞으로·새로 고침·캐시 없이 새로 고침·멈추기·홈, 새 탭 페이지와 그 검색 칸
 - 페이지의 새 창 요청을 새 탭으로, 비공개 창(따로 뜨는 Rove, 탭을 남기지 않음)
 - 페이지에서 찾기, 확대(사이트마다 기억), 전체 화면(F11, 페이지의 전체 화면), 소리 끄기, 사이트 아이콘, 개발자 도구
+- **(아직 빌드하지 않음, 아래)** 방문 기록과 즐겨찾기(서랍, 찾기, 이름 고치기, 지우기, ☆·Ctrl+D·Ctrl+Shift+D·Ctrl+H·Ctrl+Shift+O), Chrome·Edge·Brave·Vivaldi·Opera 즐겨찾기 가져오기, 주소창 추천과 사이트 이름 마저 채우기, 새 탭의 자주 가는 사이트(×로 빼고 되돌리기). `src/records.rs`, `src/import.rs`
 - 단축키: `main.cjs` keyAction 중 위 기능의 것(`src/keys.rs`)
 - 메뉴 상자(`ui/overlay.html`을 창 위에 투명하게): ≡ 메뉴, 설정(지난 탭으로 시작), 설정 › 검색엔진(일반 창·비공개 창·주소창 추천), 단축키 목록, 탭 찾기(Ctrl+Shift+A), 인쇄, 페이지 저장
 
 ## 아직 없는 것
 
-`main.cjs`의 나머지: 기록·즐겨찾기·주소창 추천 목록, 내려받기, 사이트 권한·권한 묻기, 광고·추적 막기, 확장, RobinPass, 읽기 모드, 여러 창(Ctrl+N, 창 사이 탭 옮기기), 탭 재우기, 자동 업데이트, 창 테두리 없는 모양, 세로 탭·그룹·분할, 기본 브라우저 등록. 메뉴의 이런 줄은 눌러도 아직 아무 일도 없어요.
+`main.cjs`의 나머지: Firefox 계열 즐겨찾기 가져오기(SQLite라 의존성이 필요), 내려받기, 사이트 권한·권한 묻기, 광고·추적 막기, 확장, RobinPass, 읽기 모드, 여러 창(Ctrl+N, 창 사이 탭 옮기기), 탭 재우기, 자동 업데이트, 창 테두리 없는 모양, 세로 탭·그룹·분할, 기본 브라우저 등록. 메뉴의 이런 줄은 눌러도 아직 아무 일도 없고, 서랍 위쪽 탭으로 내려받기·사이트·확장에 가면 비어 보여요.
+
+**2026-12-27 기록·즐겨찾기·주소창 추천**: 빌드 도구가 없는 PC에서 써서 `main.rs`·`engine.rs`는 아직 컴파일도 안 해 봤어요. 창과 상관없는 `address`·`store`·`keys`·`import`·`records`는 Rust Playground에서 단위 시험 18개를 통과했어요. 빌드하면 `cargo test`와 `node test/smoke.mjs`(새 항목 포함)부터 돌리고, 통과하면 이 줄과 위의 표시를 지워요.
 
 확인 못 한 것: 단축키를 실제 키보드로 누르는 경로(시험의 CDP 키는 WebView2 AcceleratorKeyPressed로 오지 않아요), 창을 떠날 때 메뉴 상자가 닫히는 것(LostFocus), 사이트 아이콘, F11.
 

@@ -62,8 +62,20 @@ pub struct Rules {
     pub ui: PathBuf,
     pub top: bool,
     pub newtab: Box<dyn Fn() -> String>,
-    // a search from this view's own new tab page (its go?q=, never loaded)
-    pub go: Box<dyn Fn(String)>,
+    // what this view's own new tab page asks for (newtab.js), never loaded
+    pub ask: Box<dyn Fn(Ask, String)>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Ask {
+    Go,   // go?q=: a search or an address
+    Hide, // hide?host=: a site off the tiles
+    Show, // show?host=: back on them
+}
+
+fn page_ask(uri: &str) -> Option<(Ask, &str)> {
+    let rest = uri.strip_prefix(UI)?;
+    [(Ask::Go, "go?q="), (Ask::Hide, "hide?host="), (Ask::Show, "show?host=")].into_iter().find_map(|(ask, start)| Some((ask, rest.strip_prefix(start)?)))
 }
 
 impl Guard {
@@ -105,11 +117,11 @@ impl Guard {
                     // the top bar is index.html, and never anything else
                     return if r.top { args.SetCancel(true) } else { Ok(()) };
                 }
-                if let Some(q) = uri.strip_prefix("rove://ui/go?q=").filter(|_| !r.top) {
+                if let Some((ask, words)) = page_ask(&uri).filter(|_| !r.top) {
                     let mut src = PWSTR::null();
                     sender.Source(&mut src)?;
                     if !redirected && text(src).starts_with("rove://ui/newtab.html") {
-                        if let Some(q) = crate::address::decode(q) { (r.go)(q) }
+                        if let Some(words) = crate::address::decode(words) { (r.ask)(ask, words) }
                     }
                     return args.SetCancel(true);
                 }
@@ -165,5 +177,19 @@ fn serve(r: &Rules, uri: &str) -> (i32, &'static str, Vec<u8>) {
     match fs::read(r.ui.join(path)) {
         Ok(bytes) => (200, mime, bytes),
         Err(_) => not_found,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{page_ask, Ask};
+
+    #[test]
+    fn what_the_new_tab_page_asks() {
+        assert_eq!(page_ask("rove://ui/go?q=a%20b"), Some((Ask::Go, "a%20b")));
+        assert_eq!(page_ask("rove://ui/hide?host=a.test"), Some((Ask::Hide, "a.test")));
+        assert_eq!(page_ask("rove://ui/show?host=a.test"), Some((Ask::Show, "a.test")));
+        assert_eq!(page_ask("rove://ui/newtab.html"), None);
+        assert_eq!(page_ask("https://a.test/go?q=x"), None);
     }
 }

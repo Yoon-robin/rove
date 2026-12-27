@@ -25,6 +25,10 @@ pub enum Action {
     NewPrivate,
     Print,
     SavePage,
+    Star,
+    StarAll,
+    History,
+    Bookmarks,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -74,6 +78,9 @@ pub fn action(vk: u32, m: Mods, from_bar: bool) -> Option<Action> {
         _ if m.alt && vk == RIGHT => Forward,
         _ if m.alt && vk == HOME => Home,
         _ if c && key('F') => Find,
+        _ if c && key('D') => if m.shift { StarAll } else { Star },
+        _ if c && key('H') => History,
+        _ if c && m.shift && key('O') => Bookmarks,
         _ if c && key('P') => Print,
         _ if c && !m.shift && key('S') => SavePage,
         _ if vk == F3 || (c && key('G')) => FindAgain(!m.shift),
@@ -114,6 +121,11 @@ mod tests {
         assert_eq!(action('N' as u32, CS, false), Some(NewPrivate));
         assert_eq!(action('S' as u32, C, false), Some(SavePage));
         assert_eq!(action('S' as u32, CS, false), None);
+        assert_eq!(action('D' as u32, C, false), Some(Star));
+        assert_eq!(action('D' as u32, CS, false), Some(StarAll));
+        assert_eq!(action('H' as u32, C, false), Some(History));
+        assert_eq!(action('O' as u32, CS, false), Some(Bookmarks));
+        assert_eq!(action('O' as u32, C, false), None); // a file opened: not here yet
     }
 
     #[test]

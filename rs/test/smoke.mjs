@@ -1,16 +1,27 @@
 // node test/smoke.mjs (from rs/, after cargo build --release): starts the Rust Rove muted with
 // WebView2's DevTools port and drives Rove's own top bar (ui/) through it.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const PORT = 9333 + Math.floor(Math.random() * 500);
 const data = mkdtempSync(join(tmpdir(), "rove-rs-"));
 const start = () => spawn("target/release/rove.exe", [], {
-  env: { ...process.env, LOCALAPPDATA: data, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT} --mute-audio` },
+  env: { ...process.env, LOCALAPPDATA: data, ROVE_IMPORT_ROOT: join(data, "browsers"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PORT} --mute-audio` },
   stdio: ["ignore", "ignore", process.env.DBG ? "inherit" : "ignore"],
 });
+// pages of its own, for history (no network)
+const site = createServer((q, r) => {
+  r.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+  r.end({ "/a": "<title>Alpha page</title>a", "/b": "<p>no title here</p>", "/spa": "<title>App</title><script>setTimeout(() => history.pushState({}, '', '/spa/next'), 300)</script>" }[q.url] ?? "");
+});
+await new Promise((r) => site.listen(0, "127.0.0.1", r));
+const at = (path) => `http://127.0.0.1:${site.address().port}${path}`;
+// another browser's bookmarks, to bring in
+mkdirSync(join(data, "browsers/Google/Chrome/User Data/Default"), { recursive: true });
+writeFileSync(join(data, "browsers/Google/Chrome/User Data/Default/Bookmarks"), JSON.stringify({ roots: { bookmark_bar: { type: "folder", children: [{ type: "url", url: "https://brought.test/", name: "Brought" }] } } }));
 let app = start();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
@@ -170,12 +181,87 @@ try {
   await send(`rove.send("rove:focus-page")`);
   gone = await until(OVER, ROOT, (v) => v === "");
   check("the keyboard on the page: closed", gone === "", gone?.slice(0, 60));
-  await send(`rove.send("rove:overlay", { kind: "drawer", panel: "history" })`);
+  await send(`rove.send("rove:overlay", { kind: "drawer", panel: "downloads" })`);
   await wait(500);
   gone = await run(OVER, ROOT);
   check("what is not ported yet does not open", gone === "", gone?.slice(0, 60));
   await send(`rove.send("rove:select", s.tabs[2].id)`);
   await until(TOP, STATE, (v) => v?.tabs.find((t) => t.id === v.active)?.url === "https://example.com/");
+
+  // history: a page with its own title, one with none, a move inside a page; one that did not load is not kept
+  const go = async (url) => {
+    await send(`rove.send("rove:go", ${JSON.stringify(url)})`);
+    return until(TOP, STATE, (v) => { const t = v?.tabs.find((x) => x.id === v.active); return t?.url.startsWith(url) && !t.loading; });
+  };
+  await send(`rove.send("rove:new-tab")`);
+  await until(TOP, STATE, (v) => v?.tabs.length === 4);
+  await go(at("/a"));
+  await go(at("/b"));
+  await go("http://127.0.0.1:1/");
+  await go(at("/spa"));
+  const HISTORY = `rove.ask("rove:history", "127.0.0.1")`;
+  const lines = await until(TOP, HISTORY, (v) => v?.[0]?.url.endsWith("/spa/next"));
+  check("history: own titles, a page's own moves, no page that failed", lines?.map((h) => h.url.replace(at(""), "")).join() === "/spa/next,/spa,/b,/a"
+    && lines[0].title === "App" && lines[3].title === "Alpha page" && !/Alpha/.test(lines[2].title), lines?.map((h) => [h.url, h.title]));
+
+  // the star, the bookmarks drawer, a bookmark named
+  await go(at("/a"));
+  await run(TOP, `document.getElementById("star").click(); 1`);
+  s = await until(TOP, STATE, (v) => v?.starred);
+  check("the star: on", s?.starred && (await run(TOP, `document.getElementById("star").getAttribute("aria-pressed")`)) === "true", s?.starred);
+  const NAMES = `[...document.querySelectorAll(".drawer .item b")].map((b) => b.textContent)`;
+  await send(`rove.send("rove:overlay", { kind: "drawer", panel: "bookmarks" })`);
+  let names = await until(OVER, NAMES, (v) => v?.length === 1);
+  check("the bookmarks drawer shows it", names?.join() === "Alpha page", names);
+  await click("[data-rename]");
+  await until(OVER, `!!document.getElementById("bname")`, Boolean);
+  await run(OVER, `document.getElementById("bname").value = "첫 쪽"; document.querySelector("[data-rename-ok]").click(); 1`);
+  names = await until(OVER, NAMES, (v) => v?.[0] === "첫 쪽");
+  check("a bookmark renamed", names?.join() === "첫 쪽", names);
+  await click("[data-import-ask]");
+  await until(OVER, `!!document.querySelector("[data-import]")`, Boolean);
+  await click("[data-import]");
+  names = await until(OVER, NAMES, (v) => v?.length === 2);
+  check("Chrome's brought in, under ours", names?.join() === "첫 쪽,Brought", names);
+
+  // the history drawer: a line picked opens and closes it, a line forgotten goes
+  await send(`rove.send("rove:overlay", { kind: "drawer", panel: "history" })`);
+  await until(OVER, NAMES, (v) => v?.includes("Example Domain"));
+  await run(OVER, `document.querySelector('[data-forget="${at("/b")}"]').click(); 1`);
+  await until(OVER, `!document.querySelector('[data-forget="${at("/b")}"]')`, Boolean);
+  check("기록에서 지우기", !(await run(TOP, HISTORY)).some((h) => h.url === at("/b")), "/b");
+  await run(OVER, `document.querySelector('.item[data-url="${at("/spa")}"]').dispatchEvent(new MouseEvent("mouseup", { button: 0, bubbles: true })); 1`);
+  s = await until(TOP, STATE, (v) => v?.tabs.find((t) => t.id === v.active)?.url.startsWith(at("/spa")));
+  gone = await until(OVER, ROOT, (v) => v === "");
+  check("a line picked: there, the drawer closed", gone === "" && s?.tabs.length === 4, s?.tabs.map((t) => t.url));
+
+  // the address bar's suggestions: drawn under it, and the rest of a site's name filled in
+  await run(TOP, `rove.on("rove:suggested", (list, typed, inline) => { window.said = { list, typed, inline }; }); const u = document.getElementById("url"); u.value = "첫"; u.dispatchEvent(new Event("input")); 1`);
+  const drawn = await until(OVER, `[...document.querySelectorAll(".suggest a b")].map((b) => b.textContent)`, (v) => v?.length === 2);
+  check("typed: the search and the bookmark, in the layer under the bar", drawn?.join() === "첫,첫 쪽", drawn);
+  await run(TOP, `document.getElementById("url").value = ""; document.getElementById("url").dispatchEvent(new Event("input")); 1`);
+  gone = await until(OVER, ROOT, (v) => v === "");
+  check("nothing typed: they go", gone === "", gone?.slice(0, 60));
+  await run(TOP, `rove.send("rove:suggest", "127", { x: 0, y: 84, width: 400 }, true); 1`);
+  const said127 = await until(TOP, `window.said`, (v) => v?.typed === "127");
+  check("the start of a site gone to: the rest filled in, going there first", said127?.inline === "127.0.0.1" && said127.list[0].kind === "go", said127?.list.map((x) => [x.kind, x.url]));
+  await run(TOP, `rove.send("rove:overlay", null); 1`);
+
+  // the new tab page's tiles, one taken off and offered back
+  await send(`rove.send("rove:home")`);
+  const TILES = `[...document.querySelectorAll("#sites .site span")].map((e) => e.textContent)`;
+  const tiles = await until("newtab", TILES, (v) => v?.includes("127.0.0.1"));
+  await run("newtab", `document.querySelector('[data-hide="127.0.0.1"]').click(); 1`);
+  const fewer = await until("newtab", `!document.getElementById("undo").hidden && ${TILES}`, Boolean);
+  check("the new tab page: the sites gone to; × takes one off", tiles?.includes("127.0.0.1") && fewer && !fewer.includes("127.0.0.1"), { tiles, fewer });
+  await run("newtab", `document.querySelector("#undo button").click(); 1`);
+  const again = await until("newtab", TILES, (v) => v?.includes("127.0.0.1"));
+  check("되돌리기: back on", again?.includes("127.0.0.1"), again);
+
+  await send(`rove.send("rove:close", s.active)`);
+  await until(TOP, STATE, (v) => v?.tabs.length === 3);
+  await send(`rove.send("rove:select", s.tabs[2].id)`);
+  s = await until(TOP, STATE, (v) => v?.tabs.find((t) => t.id === v.active)?.url === "https://example.com/");
 
   // ≡ 인쇄: the engine's print preview (last before the restart: it stays over the tab)
   await send(`rove.send("rove:print")`);
@@ -193,8 +279,15 @@ try {
   const kept = await until(TOP, STATE, (v) => v?.zoom === 110 || (v && !v.tabs.find((t) => t.id === v.active).loading));
   check("the front one loads, with its site's zoom", kept?.tabs.find((t) => t.id === kept.active)?.url === "https://example.com/" && kept.zoom === 100, kept?.zoom);
   check("the engine picked is kept", kept?.search.engine === "naver", kept?.search.engine);
+  const marks = await run(TOP, `rove.ask("rove:bookmarks")`);
+  check("bookmarks kept", marks?.map((b) => b.title).join() === "첫 쪽,Brought", marks?.map((b) => b.title));
+  await run(TOP, `rove.send("rove:forget-all"); 1`);
+  await wait(500);
+  const files = ["history.json", "icons.json"].map((f) => readFileSync(join(data, "Rove-rs", f), "utf8"));
+  check("기록 모두 지우기: at once, on disk too", (await run(TOP, `rove.ask("rove:history")`))?.length === 0 && files[0] === "[]" && !files[1].includes("example"), files[0]);
 } finally {
   app.kill();
+  site.close();
   await wait(1500);
   rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 }

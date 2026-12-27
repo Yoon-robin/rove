@@ -40,6 +40,9 @@ export default [
     return CHECK("the history cleared: in none of its copies, the bookmarks' copy stays", got.had.includes("history.json.bak") && got.had.includes("tabs.json") && got.left.every((n) => /^bookmarks/.test(n)) && got.bookmarks && READ("history.json").length === 0, got);` },
   { js: `R.record(SITE + "/x", "x"); await sleep(900); FS.mkdirSync(AT("history.json.new")); FS.rmSync(AT("history.json.bak"), { force: true }); SEND("rove:forget-all"); const now = FS.existsSync(AT("history.json.bak")); FS.rmdirSync(AT("history.json.new")); await sleep(2500);
     return CHECK("clearing that could not be written: no copy made of the old one, cleared once it can be", !now && READ("history.json").length === 0, { now, history: READ("history.json").length });` },
+  { js: `const f = AT("signed-in.json"); FS.writeFileSync(f, JSON.stringify({ email: "a@b", key: "k", refresh: "r" })); FS.mkdirSync(f + ".new"); // nothing can be written
+    const { vault } = process.mainModule.require("./vault.cjs"), v = vault({ file: f, fetch: null, server: "https://x.test", protect: { seal: (s) => s, open: (s) => s } }), before = v.status().state; v.logout(); const left = FS.existsSync(f); FS.rmdirSync(f + ".new");
+    return CHECK("RobinPass signed out while nothing can be written: not signed in at the next start", before === "locked" && !left, { before, left });` },
   { js: `R.newTab(SITE + "/last"); await sleep(700); R.active.view.webContents.executeJavaScript("document.title = 'the end'"); await sleep(150); const ON = () => READ("tabs.json").windows[0].titles.includes("the end") && READ("history.json").some((x) => x.title === "the end"); R.win.emit("session-end"); const got = { at_once: ON() }; await sleep(1500); got.after = ON(); SRV.closeAllConnections(); SRV.close();
     return CHECK("Windows shuts down: what still waited is written, and nothing older after it", got.at_once && got.after, got);` },
 ];

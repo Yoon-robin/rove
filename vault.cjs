@@ -10,7 +10,7 @@
 // key as the server gives it (encrypted with the master key) and, through
 // Windows (safeStorage), the refresh token. Nothing open is ever written.
 const crypto = require("node:crypto");
-const { readFileSync } = require("node:fs");
+const { readFileSync, rmSync } = require("node:fs");
 const { getDomain, getHostname } = require("tldts");
 const { putNow } = require("./files.cjs");
 
@@ -149,7 +149,10 @@ function vault({ fetch, file, protect, server: fixed, log = () => {} }) {
   let saved = (() => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } })();
   let live = null; // { key, orgs: { id: key }, items: [...], access, accessUntil, syncedAt }
   const keep = () => {
-    try { putNow(file, JSON.stringify(saved, null, 1)); } catch (e) { log(`pass.json 저장 못 함: ${e.code}`); }
+    try { putNow(file, JSON.stringify(saved, null, 1)); } catch (e) {
+      log(`pass.json 저장 못 함: ${e.code}`);
+      if (!saved) rmSync(file, { force: true }); // signed out, on a full disk too: the old one would sign in again at the next start
+    }
   };
   const base = () => (saved?.server || fixed).replace(/\/+$/, "");
   const device = () => {

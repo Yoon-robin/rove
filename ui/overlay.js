@@ -171,14 +171,13 @@ function drawPeek() {
 }
 
 // ---- a tab group: its name and colour (its label right-clicked, or just made) ----------
-const COLORS = { grey: "연보라", blue: "보라", apricot: "살구", white: "흰색" };
 function drawGroup() {
   const g = (state.groups || []).find((x) => x.id === open.id);
   if (!g) { shut(); return; }
   const id = g.id;
   paint(`<div class="scrim"></div><div class="pop grpedit rk-menu" role="dialog" aria-label="탭 묶음">
-    <div class="gform"><input class="rk-input" id="gname" maxlength="40" placeholder="${esc(COLORS[g.color])}" aria-label="묶음 이름" value="${esc(g.name)}">
-    <div class="swatches" role="radiogroup" aria-label="색">${Object.entries(COLORS).map(([c, n]) => `<button type="button" class="sw" data-color="${c}" role="radio" aria-checked="${g.color === c}" aria-label="${n}" title="${n}"></button>`).join("")}</div></div>
+    <div class="gform"><input class="rk-input" id="gname" maxlength="40" placeholder="${esc(state.colors[g.color])}" aria-label="묶음 이름" value="${esc(g.name)}">
+    <div class="swatches" role="radiogroup" aria-label="색">${Object.entries(state.colors).map(([c, n]) => `<button type="button" class="sw" data-color="${c}" role="radio" aria-checked="${g.color === c}" aria-label="${n}" title="${n}"></button>`).join("")}</div></div>
     <hr>
     <button class="rk-menu__item" data-do="newtab" role="menuitem">${icon("plus")}묶음에 새 탭</button>
     <button class="rk-menu__item" data-do="ungroup" role="menuitem">${icon("tabs")}묶음 풀기</button>
@@ -203,7 +202,7 @@ function groupShown() {
   if (!g) { shut(); return; }
   root.querySelectorAll(".sw").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.color === g.color)));
   const name = root.querySelector("#gname");
-  if (name) name.placeholder = COLORS[g.color];
+  if (name) name.placeholder = state.colors[g.color];
 }
 
 // ---- the gap between two tabs side by side, dragged (over everything while it lasts) ----
@@ -211,12 +210,12 @@ function drawSplitDrag() {
   paint(`<div class="scrim splitdrag"></div>`);
   let raf = 0;
   const move = (e) => {
-    if (!(e.buttons & 1)) { end(); return; }
+    if (!(e.buttons & 1) || open?.kind !== "splitdrag") { end(); return; }
     cancelAnimationFrame(raf);
     const l = state.frame?.left || 0;
     raf = requestAnimationFrame(() => rove.send("rove:split-ratio", (e.clientX - l - 2) / Math.max(1, innerWidth - l - 4)));
   };
-  const end = () => { removeEventListener("mousemove", move); removeEventListener("mouseup", end); shut(); };
+  const end = () => { removeEventListener("mousemove", move); removeEventListener("mouseup", end); if (open?.kind === "splitdrag") shut(); }; // (Escape took it away: what is open now is not this drag's)
   addEventListener("mousemove", move);
   addEventListener("mouseup", end);
 }
@@ -358,7 +357,7 @@ function drawShare() {
   root.querySelector("[data-cancel]").addEventListener("click", shut);
   root.querySelector("[data-go]").addEventListener("click", go);
   root.querySelector("[data-sound]")?.addEventListener("change", (e) => { shareSound = e.target.checked; });
-  root.querySelectorAll("[data-from]").forEach((b) => b.addEventListener("click", () => { shareFrom = b.dataset.from; draw(); }));
+  root.querySelectorAll("[data-from]").forEach((b) => b.addEventListener("click", () => { if (shareFrom !== b.dataset.from) sharePick = null; shareFrom = b.dataset.from; draw(); }));
   root.querySelectorAll(".src").forEach((b) => {
     const id = kind === "tab" ? Number(b.dataset.id) : b.dataset.id;
     b.addEventListener("click", () => { sharePick = { kind, id }; draw(); root.querySelector(`.src[data-id="${CSS.escape(String(id))}"]`)?.focus(); });

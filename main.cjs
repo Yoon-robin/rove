@@ -316,6 +316,7 @@ function snapshot() {
     split: splitShown() ? { a: split.a.id, b: split.b.id, ratio: split.ratio } : null,
     paired: split ? [split.a.id, split.b.id] : [],
     groups: groups.map((g) => ({ ...g })),
+    colors: COLORS,
     vertical: !!settings.vertical,
     narrow: !!settings.narrow,
     hideFolded: !!settings.hideFolded,
@@ -771,6 +772,8 @@ function wire(tab) {
   });
   guardOurPages(wc);
   upgradeEnds(wc);
+  const id = wc.id;
+  wc.once("destroyed", () => posted.delete(id));
   on("did-start-navigation", (d) => {
     if (!d.isMainFrame || d.isSameDocument) return;
     keepGoing(wc, awakeFor(d.url, tab.w?.private));
@@ -779,7 +782,7 @@ function wire(tab) {
     if (d.initiator) passSent(tab);
     else forgetTyped(tab);
     // a new page: the old one's questions and count go with it
-    if (originOf(d.url) !== originOf(tab.url)) { dropAsks(tab); tab.once = null; }
+    leaveSite(tab, d.url);
     blocked.delete(wc.id);
     // the reading page is ours (a data: address); anything else ends it
     tab.reader = !!tab.readerUrl && d.url === tab.readerUrl;
@@ -790,6 +793,7 @@ function wire(tab) {
     if (own() && tab.w.found?.tab === tab) dropFound();
     if (!own() || url.startsWith("data:")) return;
     tab.again = null; // it came
+    posted.delete(wc.id);
     const moved = hostOf(url) !== hostOf(tab.url);
     tab.url = url;
     // a page brought back whole (Back) does not say its icon again: the one it said before
@@ -887,13 +891,12 @@ function pin(tab) {
 // A group's tabs are always together (cluster()); a group with no tabs goes.
 // Folded, its tabs are not shown in the strip (the one in front is never in a
 // folded group: folding moves to another tab, selecting one unfolds it).
-const COLORS = ["grey", "blue", "apricot", "white"];
-const COLOR_NAMES = { grey: "연보라", blue: "보라", apricot: "살구", white: "흰색" };
+const COLORS = { grey: "연보라", blue: "보라", apricot: "살구", white: "흰색" }; // as kept → as shown (the screens get them in state.colors)
 let groups = []; // { id, name, color, collapsed }
 let nextGroup = 1;
 const groupOf = (id) => (id ? groups.find((g) => g.id === id) || null : null);
 const members = (id) => tabs.filter((t) => t.group === id);
-const groupName = (g) => g.name || COLOR_NAMES[g.color] || "묶음";
+const groupName = (g) => g.name || COLORS[g.color] || "묶음";
 // prune: a group left with no tabs goes (not while the last run's tabs come back)
 function cluster(prune = true) {
   const out = [];
@@ -910,7 +913,7 @@ function cluster(prune = true) {
 function groupNew(tab) {
   if (!tab || tab.pinned) return null;
   const used = new Set(groups.map((g) => g.color));
-  const g = { id: nextGroup++, name: "", color: COLORS.find((c) => !used.has(c)) || COLORS[groups.length % COLORS.length], collapsed: false };
+  const g = { id: nextGroup++, name: "", color: Object.keys(COLORS).find((c) => !used.has(c)) || Object.keys(COLORS)[groups.length % 4], collapsed: false };
   groups.push(g);
   groupOut(tab, true);
   tab.group = g.id;
@@ -942,7 +945,7 @@ function groupSet(id, { name, color } = {}) {
   const g = groupOf(id);
   if (!g) return;
   if (typeof name === "string") g.name = name.trim().slice(0, 40);
-  if (COLORS.includes(color)) g.color = color;
+  if (Object.hasOwn(COLORS, color)) g.color = color;
   tell();
 }
 function groupFold(id, fold) {
@@ -1237,6 +1240,7 @@ function go(text, tab = active) {
   // a mail or phone address opens no page: the tab keeps its own address and name
   if (/^(mailto|tel):/i.test(url)) return void tab.view.webContents.loadURL(url).catch(() => {});
   tab.failed = tab.again = null;
+  leaveSite(tab, url); // here: from the next line on the tab says it is there already
   tab.url = url;
   tab.crashed = false;
   if (url !== HOME_PAGE) tab.title = askedTitle(url);
@@ -1701,7 +1705,7 @@ function messages() {
       });
     }, 150);
   });
-  on("rove:suggest-sel", (sel) => { if (overlayOn?.kind === "suggest") { overlayOn.sel = sel; overlay.webContents.send("rove:overlay", overlayOn); } });
+  on("rove:suggest-sel", (sel) => { if (overlayOn?.kind === "suggest") { overlayOn.sel = sel; overlay?.webContents.send("rove:overlay", overlayOn); } });
   on("rove:overlay", (what, moving) => { if (what) showOverlay(what); else hideOverlay(moving); });
   on("rove:open", (url, inNew, tabId) => { hideOverlay(); if (!inNew && tabId && toTab(tabId)) return; if (inNew === "window") createWindow({ priv: !!cur?.private, urls: [String(url)] }); else if (inNew) newTab(String(url)); else go(String(url)); });
   on("rove:devtools", () => active?.view.webContents.toggleDevTools());
@@ -2420,14 +2424,17 @@ function dropAsks(tab) {
   layout();
   tell();
 }
+// to another site: what the last one asked, and what it was given for now, stay behind
+function leaveSite(tab, url) {
+  if (originOf(url) !== originOf(tab.url)) { dropAsks(tab); tab.once = null; }
+}
 function answer(id, yes, keep = true) {
   const a = asks.find((x) => x.id === id);
   if (!a) return;
   asks = asks.filter((x) => x !== a);
   if (a.kind === "download") keepDownload(a.d, !!yes);
-  else if (a.kind === "extension") for (const f of a.done) f(!!yes);
+  else if (a.kind === "extension" || a.kind === "stuck") for (const f of a.done) f(!!yes);
   else if (a.kind === "pass") { if (yes) passKeep(a); }
-  else if (a.kind === "stuck") for (const f of a.done) f(!!yes);
   else if (a.kind === "welcome") {
     // 기본 브라우저로 / 가져오기 (the bookmarks drawer at the browsers list; the other button stays) / ×
     // either one leaves the other offered, as Brave's welcome goes on to its next step (Windows'
@@ -3210,7 +3217,7 @@ function createWindow({ priv = false, restore = null, urls = [], tab = null, at 
 
   if (tab) putTab(tab, w);
   else if (restore) {
-    groups = (Array.isArray(restore.groups) ? restore.groups : []).filter((g) => Number.isInteger(g?.id)).map((g) => ({ id: g.id, name: String(g.name || ""), color: COLORS.includes(g.color) ? g.color : "grey", collapsed: !!g.collapsed }));
+    groups = (Array.isArray(restore.groups) ? restore.groups : []).filter((g) => Number.isInteger(g?.id)).map((g) => ({ id: g.id, name: String(g.name || ""), color: Object.hasOwn(COLORS, g.color) ? g.color : "grey", collapsed: !!g.collapsed }));
     nextGroup = Math.max(nextGroup, ...groups.map((g) => g.id + 1));
     // only the tab in front loads; the others sleep until looked at
     const front = Math.min(Math.max(0, restore.active), restore.urls.length - 1);

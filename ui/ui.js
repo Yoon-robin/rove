@@ -84,7 +84,6 @@ function tabEl(t) {
   return el;
 }
 // a tab group's label: a click folds and unfolds it, a right click names and colours it
-const COLORS = { grey: "연보라", blue: "보라", apricot: "살구", white: "흰색" };
 function groupEl(g, count) {
   let el = tabsEl.querySelector(`.grp[data-g="${g.id}"]`);
   if (!el) {
@@ -96,7 +95,7 @@ function groupEl(g, count) {
     el.addEventListener("click", () => rove.send("rove:group-fold", Number(el.dataset.g)));
     el.addEventListener("contextmenu", (e) => { e.preventDefault(); editGroup(Number(el.dataset.g)); });
   }
-  const name = g.name || COLORS[g.color] || "묶음";
+  const name = g.name || state.colors[g.color] || "묶음";
   el.dataset.color = g.color;
   el.classList.toggle("named", !!g.name);
   el.classList.toggle("folded", !!g.collapsed);
@@ -471,6 +470,8 @@ function drawTools() {
   const ready = state.update?.ready;
   $("newver").hidden = !ready;
   if (ready) $("newver").title = `Rove ${ready}`;
+  // closed with the keyboard in it (Escape, ×): the page has the keyboard again
+  if (!state.findOpen && $("find").contains(document.activeElement)) rove.send("rove:focus-page");
   $("find").hidden = !state.findOpen;
   drawAsk();
   drawSplit();
@@ -559,11 +560,20 @@ function fillAsk(a) {
   $("askOnce").hidden = a.kind !== "site" || once(a);
   $("askAlways").hidden = a.kind !== "site" || !once(a) || !a.keepable;
 }
-$("askYes").addEventListener("click", () => state.ask && rove.send("rove:answer", state.ask.id, true, !once(state.ask)));
-$("askNo").addEventListener("click", () => state.ask && rove.send("rove:answer", state.ask.id, false, !once(state.ask)));
-$("askAlways").addEventListener("click", () => state.ask && rove.send("rove:answer", state.ask.id, true, true));
-$("askShut").addEventListener("click", () => state.ask && rove.send("rove:answer", state.ask.id, false, false));
-$("askOnce").addEventListener("click", () => state.ask && rove.send("rove:answer", state.ask.id, true, false));
+// one question may go and the next take its buttons between a press and its release: the answer is
+// for the question that was pressed
+let askPress = null;
+for (const press of ["pointerdown", "keydown"]) $("ask").addEventListener(press, () => { askPress = { id: state.ask?.id }; });
+function reply(yes, keep) {
+  const a = state.ask, on = askPress;
+  askPress = null;
+  if (a && (!on || on.id === a.id)) rove.send("rove:answer", a.id, yes, keep);
+}
+$("askYes").addEventListener("click", () => reply(true, !once(state.ask)));
+$("askNo").addEventListener("click", () => reply(false, !once(state.ask)));
+$("askAlways").addEventListener("click", () => reply(true, true));
+$("askShut").addEventListener("click", () => reply(false, false));
+$("askOnce").addEventListener("click", () => reply(true, false));
 
 rove.on("rove:state", (s) => { state = s; drawTabs(); drawTools(); });
 rove.ask("rove:state").then((s) => { if (s) { state = s; drawTabs(); drawTools(); } })
@@ -672,15 +682,15 @@ rove.on("rove:focus-address", (text) => {
 
 // ---- find in page -------------------------------------------------------------------
 const findText = $("findText");
-rove.on("rove:focus-find", () => { findText.focus(); findText.select(); if (findText.value) rove.send("rove:find", findText.value, true, false); });
+rove.on("rove:focus-find", () => { $("find").hidden = false; findText.focus(); findText.select(); if (findText.value) rove.send("rove:find", findText.value, true, false); });
 findText.addEventListener("input", () => rove.send("rove:find", findText.value, true, false));
 findText.addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); rove.send("rove:find", findText.value, !e.shiftKey, true); }
-  if (e.key === "Escape") { e.preventDefault(); rove.send("rove:find-open", false); rove.send("rove:focus-page"); }
+  if (e.key === "Escape") { e.preventDefault(); rove.send("rove:find-open", false); }
 });
 $("findNext").addEventListener("click", () => rove.send("rove:find", findText.value, true, true));
 $("findPrev").addEventListener("click", () => rove.send("rove:find", findText.value, false, true));
-$("findClose").addEventListener("click", () => { rove.send("rove:find-open", false); rove.send("rove:focus-page"); });
+$("findClose").addEventListener("click", () => rove.send("rove:find-open", false));
 rove.on("rove:found", (found) => {
   const c = $("findCount"), { at, of } = found || {};
   if (!found) { c.textContent = ""; c.classList.remove("none"); return; }

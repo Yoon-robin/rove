@@ -2,7 +2,7 @@
 // itself Chromium fetches them from Google's servers (redirector.gvt1.com) the
 // first time Rove starts, before anyone has typed a word — Brave sends that
 // through its own server instead. Rove brings them in the release (dictionaries/),
-// and main.cjs puts them where Chromium looks, so nothing is asked of Google.
+// and start.cjs puts them where Chromium looks, so nothing is asked of Google.
 // The names are Chromium's (spellcheck_common.cc) for Electron 45; if a new
 // Electron wants others, test/spell-offline.mjs sees Chromium fetch again.
 //   node tools/dictionaries.cjs [out folder]

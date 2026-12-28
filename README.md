@@ -37,6 +37,7 @@ npm run build          # out/Rove-win32-x64/Rove.exe (약 360MB)
 
 | 파일 | 무엇 |
 | --- | --- |
+| `start.cjs` | 가장 먼저 읽는 파일: Chromium이 뜨기 전에 정할 것(폴더, 하나만 켜기, 스위치, `rove://`)과 설정. 나머지는 Chromium이 준비하는 동안 `main.cjs`를 읽어서 |
 | `main.cjs` | 창, 탭(WebContentsView), 단축키, 방문 기록·즐겨찾기·내려받기, 권한과 묻기 띠, 위험한 파일, 오류 페이지 |
 | `config.cjs` | 시작 페이지, 검색, RobinPass 서버, 업데이트 주소와 릴리스 공개 키 — 내 Rove를 만들 때 바꾸는 곳 |
 | `files.cjs` | Rove가 쓰는 작은 파일(기록·즐겨찾기·설정·탭): 디스크에 다 쓴 뒤에 이름을 바꾸고, 못 읽으면 `.broken`으로 치워 두고 지난번 사본 `.bak`으로 되살림. 기록을 지우면 사본도 지움 |

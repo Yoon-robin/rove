@@ -53,11 +53,9 @@
 // 1.2 (robin 2026-11-26 "chrome 확장기능 rove에서 쓸수있게해줘야지 왜안돼"): Chrome
 // extensions (extensions.cjs) in the normal windows: added from the Chrome Web
 // Store, their buttons in the toolbar, their items in the page menu.
-// Node's file threads: four, 8 MB each, from the first file written off this thread on. Rove writes one at a time
-process.env.UV_THREADPOOL_SIZE = "1";
 const { getDomain, parse: parseHost } = require("tldts");
-const { app, BrowserWindow, WebContentsView, Menu, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, net, powerMonitor, protocol, safeStorage, screen, session, shell, webContents } = require("electron");
-const { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } = require("node:fs");
+const { app, BrowserWindow, WebContentsView, Menu, clipboard, desktopCapturer, dialog, ipcMain, net, powerMonitor, protocol, safeStorage, screen, session, shell, webContents } = require("electron");
+const { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } = require("node:fs");
 const { copyFile, stat } = require("node:fs/promises");
 const { join, normalize, sep, parse, resolve, relative } = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -82,57 +80,16 @@ const SIDE_W = 240; // the tabs at the left
 const SIDE_NARROW = 52; // ... folded to their icons
 const SIDE_EDGE = 4; // ... folded and hidden: an edge left to rest the pointer on (Brave's hide completely)
 const sideWidth = () => (!settings.narrow ? SIDE_W : settings.hideFolded ? SIDE_EDGE : SIDE_NARROW);
-const TEST = !!process.env.ROVE_TEST;
-const TEST_FOCUS = TEST && !!process.env.ROVE_TEST_FOCUS;
-
-const home = process.env.ROVE_HOME || join(process.env.LOCALAPPDATA || app.getPath("appData"), "Rove");
-mkdirSync(home, { recursive: true });
-app.setPath("userData", join(home, "profile"));
-app.setName("Rove");
-app.setAppUserModelId("xyz.yoonrobin.rove");
-// ROVE_TEST_SOUND: no global mute (to see a tab's sound mark; such a test mutes its tab first)
-if (TEST) { if (!process.env.ROVE_TEST_SOUND) app.commandLine.appendSwitch("mute-audio"); app.commandLine.appendSwitch("disable-features", "CalculateNativeWinOcclusion"); }
-if (process.env.ROVE_DEBUG_PORT && !app.isPackaged) app.commandLine.appendSwitch("remote-debugging-port", process.env.ROVE_DEBUG_PORT);
-protocol.registerSchemesAsPrivileged([{ scheme: "rove", privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
-if (!app.requestSingleInstanceLock()) { app.quit(); return; }
+// where Rove keeps its things, its log, small files and settings, and what Chromium had to be told before it started
+const { TEST, TEST_FOCUS, home, log, files, settings, COOKIES_AT_START } = require("./start.cjs");
 // an installed copy (app-<version> beside current): it updates itself (update.cjs)
 const { installed, updater, tidy, listed } = require("./update.cjs");
 const mine = installed(__dirname);
-const logFile = join(home, "rove.log");
-const log = (text) => {
-  try {
-    if (statSync(logFile, { throwIfNoEntry: false })?.size > 1e6) writeFileSync(logFile, "");
-    appendFileSync(logFile, `${new Date().toISOString()} ${text}
-`);
-  } catch { /* no log, no matter */ }
-};
 log(`켜짐: ${mine ? `설치 버전 ${mine.version}` : `설치 버전 아님 ${app.getVersion()}`}${TEST ? " (시험)" : ""}`);
 let updates = mine && !TEST ? updater({ mine, log, url: process.env.ROVE_UPDATE_URL || config.updates, key: config.updateKeys, fetch: (u, o) => net.fetch(u, o), tell: () => tell() }) : null;
-Menu.setApplicationMenu(null);
-nativeTheme.themeSource = "dark";
-// the spell checker's dictionaries come with Rove (tools/dictionaries.cjs): put where Chromium
-// looks before it starts, it never fetches them from Google's servers (Brave sends that
-// through its own). Without the folder (a dev copy that hasn't run the tool) Chromium fetches.
-{
-  const from = join(__dirname, "dictionaries"), to = join(app.getPath("userData"), "Dictionaries");
-  for (const name of ["en-US-10-2.bdic", "ko-3-0.bdic"]) {
-    try {
-      const have = statSync(join(from, name), { throwIfNoEntry: false });
-      if (!have || statSync(join(to, name), { throwIfNoEntry: false })?.size === have.size) continue;
-      mkdirSync(to, { recursive: true });
-      writeFileSync(join(to, name), readFileSync(join(from, name))); // readFileSync: also out of app.asar
-    } catch (e) { log(`맞춤법 사전을 못 옮김 ${name}: ${e.message}`); }
-  }
-}
-
 // ---- small files ---------------------------------------------------------------
 const file = (name) => join(home, name);
-// (what they are for and how they are kept: files.cjs)
-const withAddress = (v) => v.every((x) => typeof x?.url === "string"), addresses = (w) => Array.isArray(w?.urls) && w.urls.every((u) => typeof u === "string");
-const { load, save, flush: flushSaves, keepCopies, renewCopies } = require("./files.cjs").files({ home, log, copied: {
-  "history.json": withAddress, "bookmarks.json": withAddress, "settings.json": () => true,
-  "tabs.json": (v) => (Array.isArray(v.windows) ? v.windows.every(addresses) : addresses(v)), // one window's: before 0.9
-} });
+const { load, save, flush: flushSaves, keepCopies, renewCopies } = files;
 let history = load("history.json", []); // [{ url, title, at }], newest last
 let bookmarks = load("bookmarks.json", []); // [{ url, title, at }]
 // host → its page icon (data:, normal windows only) for the history and bookmark lists; a host in neither goes
@@ -141,16 +98,6 @@ function keepIcons(now) { const kept = new Set([...history, ...bookmarks].map((x
 const withIcon = (x) => ({ ...x, icon: siteIcons[hostOf(x.url)] || null });
 const HISTORY_MAX = 5000;
 let grants = load("permissions.json", {}); // { origin: { camera: true, location: false, ... } }
-// allow: hosts ads are not stopped on; sleep: tabs not looked at for SLEEP_AFTER
-// are put to sleep; zoom: { host: factor } (not 1); awake: sites (edup.co.kr)
-// whose pages keep going with the window down (keepGoing, below)
-// start: "last" (the last run's tabs) or "home" (one home tab)
-// cookies: other sites' cookies blocked (a page's frames and pictures from another site get none and set none),
-// in every window as Brave's Shields and Chrome's private windows: Electron has no per-session or per-site
-// switch for it, only Chromium's one for the whole run, so a change takes the next start (D-071)
-let settings = { block: true, allow: [], sleep: true, zoom: {}, vertical: false, narrow: false, hideFolded: false, awake: [], start: "last", suggestOff: [], hiddenSites: [], cookies: true, spell: true, ...load("settings.json", {}) };
-const COOKIES_AT_START = !!settings.cookies;
-if (COOKIES_AT_START) app.commandLine.appendSwitch("test-third-party-cookie-phaseout");
 const SLEEP_AFTER = Number(process.env.ROVE_SLEEP_MS) || 30 * 60e3;
 
 // ---- what the address bar means ------------------------------------------------
@@ -3536,6 +3483,7 @@ function testHooks() {
     httpsFirst, extPopup, get exts() { return exts; } };
 }
 
+// Rove started again: an address from Windows, or a new tab
 app.on("second-instance", (e, argv) => booted.then(() => {
   const w = lastNormal && !lastNormal.gone ? lastNormal : windows.find((x) => !x.private && !x.gone);
   if (!w) { createWindow({ urls: opened(argv.slice(1)) }); return; }

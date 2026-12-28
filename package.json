@@ -4,7 +4,7 @@
   "version": "1.7.1",
   "private": true,
   "description": "Rove: a browser by Robin (Electron)",
-  "main": "main.cjs",
+  "main": "start.cjs",
   "license": "GPL-3.0-only",
   "author": "Yoon-robin",
   "repository": {

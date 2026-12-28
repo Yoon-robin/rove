@@ -21,14 +21,14 @@ export async function before(home, runOnce) {
     const at = join(home, "Extensions", id, "1.0_0"); mkdirSync(at, { recursive: true });
     writeFileSync(join(at, "manifest.json"), JSON.stringify({ manifest_version: 3, name, version: "1.0", key: der.toString("base64"), permissions: ["tabs"],
       background: { service_worker: "worker.js" }, content_scripts: [{ matches: ["http://127.0.0.1/*"], js: ["page.js"] }] }));
-    writeFileSync(join(at, "page.js"), `addEventListener('ask', () => chrome.runtime.sendMessage('heard?', (a) => { document.documentElement.dataset.${name} = JSON.stringify(a); }));`);
+    writeFileSync(join(at, "page.js"), `addEventListener('ask', () => chrome.runtime.sendMessage('heard?', (a) => { document.documentElement.dataset.${name} = JSON.stringify(a.heard); document.documentElement.dataset.${name}Order = JSON.stringify(a.order); }));`);
     writeFileSync(join(at, "worker.js"), first + `
-const heard = [];
+const heard = [], order = [];
 chrome.windows.onCreated.addListener(() => heard.push("window"));
 chrome.tabs.onCreated.addListener((t) => heard.push("tab"));
-chrome.tabs.onActivated.addListener(() => heard.push("active"));
+chrome.tabs.onActivated.addListener((a) => { heard.push("active"); order.push(a.tabId); });
 chrome.tabs.onUpdated.addListener((id, c) => heard.push("updated " + Object.keys(c).sort().join("+") + (c.status ? " " + c.status : "")));
-chrome.runtime.onMessage.addListener((m, s, answer) => { answer(heard); });`);
+chrome.runtime.onMessage.addListener((m, s, answer) => { answer({ heard, order }); });`);
   }
   await runOnce(8000);
 }
@@ -38,5 +38,10 @@ const ASK = (name) => `const wc = R.active.view.webContents;
     const ok = heard.filter((x) => x === "tab").length === 3 && heard.filter((x) => x === "window").length <= 1 && heard.includes("active") && heard.indexOf("tab") < heard.indexOf("active") && heard.some((x) => /complete/.test(x));`;
 export default [
   { wait: 2500, js: ASK("heard") + ` return (ok ? "ok   " : "FAIL ") + "the worker hears of all three tabs, the one in front and its page done: " + JSON.stringify(heard);` },
-  { wait: 4500, js: ASK("slow") + ` return (ok ? "ok   " : "FAIL ") + "one that takes 5 s to come up hears of the same, once: " + JSON.stringify(heard);` },
+  // one tab and the other in front by turns, all the while the slow one comes up and starts to hear
+  { js: `for (let i = 0; i < 90; i++) { R.select(R.tabs[i % 2]); await new Promise((r) => setTimeout(r, 50)); } R.select(R.tabs[1]);` },
+  { wait: 1500, js: `await R.active.view.webContents.executeJavaScript("dispatchEvent(new Event('ask'))"); await new Promise((r) => setTimeout(r, 500));
+    const order = JSON.parse(await R.active.view.webContents.executeJavaScript("document.documentElement.dataset.slowOrder || '[]'")).slice(-80), twice = order.filter((id, i) => id === order[i - 1]).length;
+    return (order.length === 80 && !twice ? "ok   " : "FAIL ") + "what comes while it starts to hear is told in its turn: " + JSON.stringify({ n: order.length, twice });` },
+  { js: ASK("slow") + ` return (ok ? "ok   " : "FAIL ") + "one that takes 5 s to come up hears of the same, once: " + JSON.stringify(heard);` },
 ];

@@ -54,10 +54,11 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
   // workers: [{ id, up }]
   const tellHeld = (workers) => {
     const waits = new Map(workers.map(({ id }) => [id, held.filter(([to]) => !to || to === id)]));
-    const hears = (id, name) => (router.listeners.get(name) || []).some((l) => l.extensionId === id);
+    // meanwhile what is new goes after what is kept, and to the others at once
     router.sendEvent = !waits.size ? told : (to, name, ...args) => {
-      for (const [id, kept] of waits) if ((!to || to === id) && !hears(id, name) && kept.length < 2000) kept.push(structuredClone([to, name, ...args]));
-      told(to, name, ...args);
+      for (const [id, kept] of waits) if ((!to || to === id) && kept.length < 2000) kept.push(structuredClone([to, name, ...args]));
+      const others = new Set((router.listeners.get(name) || []).map((l) => l.extensionId));
+      for (const id of others) if ((!to || to === id) && !waits.has(id)) told(id, name, ...args);
     };
     for (const { id, up } of workers) up.then(() => wait(LISTENS)).then(() => {
       const kept = waits.get(id);

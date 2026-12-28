@@ -833,7 +833,7 @@ function drawAccount() {
   if (!a.user && a.fail === "clear") body = `<div class="none">${icon("user")}<b>Robin 계정</b></div>${say("즐겨찾기를 이 PC에서 지우지 못했어요", true)}<div class="acts">${button("clear", "다시 지우기", true)}</div>`;
   else if (!a.user) body = `<div class="none">${icon("user")}<b>Robin 계정</b></div><div class="acts">${button("join", "계정 만들기")}${button("signin", "로그인", true)}</div>`;
   else {
-    const who = `<div class="who"><span class="face" aria-hidden="true"></span><div class="w"><b>${esc(a.display || a.user.split("@")[0])}</b><small>${esc(a.user)}</small></div></div>`;
+    const who = `<div class="who"><span class="photo" aria-hidden="true"></span><div class="w"><b>${esc(a.display || a.user.split("@")[0])}</b><small>${esc(a.user)}</small></div></div>`;
     const waits = a.waiting ? say(`계정에 아직 없는 것이 ${a.waiting}개 있어요`, true) : "";
     if (leavingAccount) {
       body = `${who}<hr>${say("이 PC의 즐겨찾기")}${waits}<div class="acts">${button("leave-clear", "지우고 로그아웃")}${button("leave-keep", "남기고 로그아웃", true)}</div>`;
@@ -849,7 +849,7 @@ function drawAccount() {
     }
   }
   paint(`<div class="scrim"></div><div class="pop menu account rk-menu" role="dialog" aria-label="Robin 계정">${body}</div>`);
-  const face = root.querySelector(".pop .face");
+  const face = root.querySelector(".pop .photo");
   if (face) drawFace(face, a);
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   root.querySelectorAll("[data-do]").forEach((b) => b.addEventListener("click", () => {
@@ -861,7 +861,7 @@ function drawAccount() {
     else if (d === "replace") rove.send("rove:account", "connect", "replace");
     else rove.send("rove:account", d);
   }));
-  (was && root.querySelector(`.pop.account [data-do="${was}"]:not(:disabled)`) || root.querySelector(".pop.account .rk-btn--primary, .pop.account button:not(:disabled)"))?.focus({ preventScroll: again });
+  (was && root.querySelector(`.pop.account [data-do="${was}"]:not(:disabled)`) || root.querySelector(".pop.account .rk-btn--primary") || root.querySelector(".pop.account button:not(:disabled)"))?.focus({ preventScroll: again });
 }
 
 // ---- the shortcuts (≡ 단축키): every one is main.cjs keyAction's (test/shortcut-list.mjs checks) ----

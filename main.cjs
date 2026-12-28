@@ -1328,9 +1328,17 @@ function star() {
   if (!active) return;
   const url = active.failed || active.url;
   if (!webby(url)) return;
-  const i = bookmarks.findIndex((b) => b.url === url);
-  if (i >= 0) { robin?.removed([bookmarks[i]]); bookmarks.splice(i, 1); save("bookmarks.json", bookmarks, true); renewCopies("bookmarks.json"); keepIcons(); }
-  else { bookmarks.push({ url, title: active.title || url, at: Date.now() }); save("bookmarks.json", bookmarks); }
+  if (bookmarks.some((b) => b.url === url)) return unstar(url);
+  bookmarks.push({ url, title: active.title || url, at: Date.now() });
+  save("bookmarks.json", bookmarks);
+  tell();
+}
+function unstar(url) {
+  robin?.removed(bookmarks.filter((b) => b.url === url));
+  bookmarks = bookmarks.filter((b) => b.url !== url);
+  save("bookmarks.json", bookmarks, true);
+  renewCopies("bookmarks.json");
+  keepIcons();
   tell();
 }
 // Ctrl+Shift+D: every tab of the window kept (Chrome puts them in a folder; there are no folders here),
@@ -1785,7 +1793,7 @@ function messages() {
   const keepOnly = (left) => { history = left; save("history.json", history, true); saveTabs(true); keepIcons(true); renewCopies("history.json", "tabs.json", "icons.json"); };
   on("rove:forget", (url) => keepOnly(history.filter((h) => h.url !== url)));
   on("rove:forget-all", () => keepOnly([]));
-  on("rove:unstar", (url) => { robin?.removed(bookmarks.filter((b) => b.url === url)); bookmarks = bookmarks.filter((b) => b.url !== url); save("bookmarks.json", bookmarks, true); renewCopies("bookmarks.json"); keepIcons(); tell(); });
+  on("rove:unstar", unstar);
   // a file gone since: no open, the list shows it as deleted
   const withFile = (id, then) => { const d = downloads.find((x) => x.id === id); if (d?.state !== "completed") return;
     there(d.path).then((ok) => { if (ok) then(d.path); else { filesGone.add(d.id); tell(); } }); };

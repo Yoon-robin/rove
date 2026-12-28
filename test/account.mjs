@@ -64,12 +64,12 @@ export default !c ? [{ js: `return "ok    RobinCloud's server is not on this PC:
     R.win.close(); await sleep(500); R.use(R.windows.find((w) => !w.gone)); await sleep(100);
     return CHECK("a private window has no account, not even its address", hidden === true && s === null && pass === "" && face === "" && R.snapshot().pass.email === "ann@yoonrobin.xyz", { hidden, s, pass, now: R.snapshot().pass.email });` },
   { js: `STAR("https://made-up.example/2", "둘"); await R.robin.run(); await R.shot(process.env.ROVE_HOME + "/s.png");
-    await BAR("document.getElementById('account').click(), 1"); await UNTIL(BOX); await PRESS("leave"); const ask = await BOX(); await sleep(300);
+    await BAR("document.getElementById('account').click(), 1"); await UNTIL(BOX); await PRESS("leave"); const ask = await BOX(), first = await POP("document.activeElement.dataset.do"); await sleep(300);
     await R.shot(process.env.SHOTS ? process.env.SHOTS + "/leave.png" : process.env.ROVE_HOME + "/s.png");
     await PRESS("leave-clear"); await UNTIL(async () => !(await R.session().cookies.get({ url: AT, name: "cloud_session" })).length); await sleep(400);
     const all = (await R.session().cookies.get({ url: AT })).map((c) => c.name).filter((n) => n === "cloud_session"), cookies = all.length, box = await BOX();
     const FS = process.mainModule.require("node:fs"), left = FS.readdirSync(process.env.ROVE_HOME).filter((f) => /^account/.test(f));
-    return CHECK("지우고 로그아웃: asked first, then no login, no bookmarks, no file of it", /지우고 로그아웃/.test(ask) && cookies === 0 && !R.bookmarks.length && !left.length && /로그인/.test(box) && R.settings.vertical === false, { ask, all, left, box });` },
+    return CHECK("지우고 로그아웃: asked first, then no login, no bookmarks, no file of it", /지우고 로그아웃/.test(ask) && first === "leave-keep" && cookies === 0 && !R.bookmarks.length && !left.length && /로그인/.test(box) && R.settings.vertical === false, { ask, first, all, left, box });` },
   { js: `R.hideOverlay(); await SIGN("ann"); await UNTIL(() => R.robin.state().live === "in"); await sleep(200); const by = !!(await BOX()); R.robin.connect("join"); await R.robin.run(); const back = R.bookmarks.map((b) => b.title);
     await R.session().cookies.remove(AT + "/", "cloud_session"); await UNTIL(() => R.robin.state().live === "out");
     const asks = await UNTIL(() => BAR("document.getElementById('account').classList.contains('asks')")); await BAR("document.getElementById('account').click(), 1"); await UNTIL(BOX); await sleep(300); const box = await BOX();

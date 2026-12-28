@@ -47,11 +47,25 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
   session.defaultSession.registerPreloadScript({ id: "rove-actions", type: "frame", filePath: actionsPreload });
   api.on("browser-action-popup-created", (popup) => popup.browserWindow?.setMenu?.(null));
 
-  // What the first windows and tabs do is told to the extensions once their workers are up: the
+  // What the first windows and tabs do is told to each extension once its worker is up, however long that takes: the
   // library sends an event only to the listeners there are, and a worker adds its own as it comes up
   const { router } = api.ctx, held = [];
   router.sendEvent = (...event) => { held.push(structuredClone(event)); }; // as it was then: main.cjs assignTabDetails
-  const tellHeld = () => { router.sendEvent = told; for (const event of held.splice(0)) told(...event); };
+  // workers: [{ id, up }]
+  const tellHeld = (workers) => {
+    const waits = new Map(workers.map(({ id }) => [id, held.filter(([to]) => !to || to === id)]));
+    const hears = (id, name) => (router.listeners.get(name) || []).some((l) => l.extensionId === id);
+    router.sendEvent = !waits.size ? told : (to, name, ...args) => {
+      for (const [id, kept] of waits) if ((!to || to === id) && !hears(id, name) && kept.length < 2000) kept.push(structuredClone([to, name, ...args]));
+      told(to, name, ...args);
+    };
+    for (const { id, up } of workers) up.then(() => wait(LISTENS)).then(() => {
+      const kept = waits.get(id);
+      waits.delete(id);
+      if (!waits.size) router.sendEvent = told;
+      for (const [, name, ...args] of kept) told(id, name, ...args);
+    });
+  };
   // Chrome puts a worker to sleep 30 s after the last it was told. Electron does not count what the library tells it:
   // one whose button was pressed 29 s after it came up went a second later, its work half done
   const told = (to, name, ...args) => {
@@ -88,11 +102,10 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
   }).then(async () => {
     const workers = [...await loadInstalled(ses, dir, off, log), ...await loadFolders(ses, folders, off, log)];
     log(`확장 프로그램 ${exts().length}개${Object.keys(off).length ? `, 꺼 둔 것 ${Object.keys(off).length}개` : ""}`);
-    // (its listeners come over a pipe of their own, a moment after the word that it is up: 0.2 s for them)
-    // one that never comes up holds the others back 3 s; an update takes the old one out: not under a starting worker
-    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    Promise.race([Promise.all(workers).then(() => workers.length && wait(200)), wait(3000)]).then(() => { tellHeld(); keepUpdated(ses, dir, log); });
-  }).catch((e) => { tellHeld(); log(`확장 프로그램을 못 불러옴: ${e.message}`); });
+    tellHeld(workers);
+    // an update takes the old one out: not under a starting worker
+    Promise.race([Promise.all(workers.map((w) => w.up)), wait(3000)]).then(() => keepUpdated(ses, dir, log));
+  }).catch((e) => { tellHeld([]); log(`확장 프로그램을 못 불러옴: ${e.message}`); });
 
   const sx = ses.extensions || ses;
   const exts = () => sx.getAllExtensions();
@@ -183,6 +196,9 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
   };
 }
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const LISTENS = 200; // a worker's listeners come over a pipe of their own, a moment after the word that it is up
+
 // Loaded, an extension's content scripts are in every page from then on: a few ms each, one after
 // another (the toolbar keeps their order). Its MV3 worker takes some 70 ms more to come up, and the
 // first windows waited for every one: both loaders give those back as promises, not waited for.
@@ -196,7 +212,7 @@ async function loadInstalled(ses, dir, off, log = () => {}) {
     let stop;
     const loaded = new Promise((done) => { stop = (_e, ext) => { if (ext.id === id) done(); }; sx.on("extension-loaded", stop); });
     const worker = webStore.loadAllExtensions(ses, join(dir, id)).catch((e) => log(`확장 프로그램을 못 불러옴: ${id} (${e.message})`));
-    workers.push(worker);
+    workers.push({ id, up: worker });
     await Promise.race([loaded, worker]); // a broken one never loads: the loader is done with it
     sx.removeListener("extension-loaded", stop);
   }
@@ -209,7 +225,7 @@ async function loadFolders(ses, folders, off, log) {
   const offPaths = Object.values(off).map((x) => x.path.toLowerCase());
   for (const path of folders) {
     if (offPaths.includes(path.toLowerCase())) continue;
-    try { workers.push(wake(ses, await sx.loadExtension(path))); } catch (e) { log(`확장 프로그램 폴더를 못 불러옴: ${path} (${e.message})`); }
+    try { const ext = await sx.loadExtension(path); workers.push({ id: ext.id, up: wake(ses, ext) }); } catch (e) { log(`확장 프로그램 폴더를 못 불러옴: ${path} (${e.message})`); }
   }
   return workers;
 }

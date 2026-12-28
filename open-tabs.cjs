@@ -9,7 +9,7 @@
 const { randomBytes } = require("node:crypto");
 const { kidOf, seal, unseal } = require("./sealed.cjs");
 
-const SOON = 5000; // a burst of changes is one box
+const SOON = 2000; // a burst of changes is one box
 const MOST = 200, LONG = 2048; // tabs, and an address's length: the server takes 96 KB
 const FRESH = 10e3;
 const TITLES = 5 * 60e3; // only a title changed (a page may do that every second)
@@ -66,12 +66,12 @@ function openTabs({ of, ask, save, vaultKey, protect, list, name, tell, log }) {
     told = now; names = titles; toldAt = Date.now();
     says("");
   });
-  // the vault was opened: its key, where one is missing or does not fit what is there
+  // the vault was opened: its key, where one is missing or the vault has a new one
   function vaultOpened() {
     const m = of(), tabs = m?.tabs;
-    if (!tabs || (hasKey(tabs) && need !== "other")) return;
-    const k = vaultKey("tabs", m.who.id);
-    if (!k || (key && k.equals(key))) return;
+    if (!tabs) return;
+    const has = hasKey(tabs), k = vaultKey("tabs", m.who.id);
+    if (!k || (has && k.equals(key))) return;
     key = k;
     Object.assign(tabs, { kid: kidOf(k), key: protect.seal(k.toString("base64")) });
     save(true);
@@ -118,7 +118,8 @@ function openTabs({ of, ask, save, vaultKey, protect, list, name, tell, log }) {
       anew(); says("vault");
     },
     start: () => push({ tabs: whose, key, over: there }),
-    again: () => push(),
+    // (other: only asked whether that key is still there)
+    again() { if (need === "other") this.look(); else push(); },
     changed() {
       if (soon || !of()?.tabs) return;
       soon = setTimeout(() => { soon = 0; push(); }, SOON);

@@ -118,8 +118,8 @@ try {
   const C = await rove("셋째", [tab(9)], randomBytes(64)); C.t.on(); await C.done();
   B.start(); const safe = await B.sees(), sees = await C.sees();
   check("another vault's key: stops and says so, and the others' stay", C.t.state(C.meta).need === "other" && !sees.length && safe.join("|") === "집: 쪽 6", { need: C.t.state(C.meta).need, safe });
-  const count = C.sent.length; C.t.again(); C.tabs = [tab(10)]; C.t.again(); await new Promise((r) => setTimeout(r, 50));
-  check("and asks no more by itself", C.sent.length === count, C.sent.length - count);
+  const boxes = () => C.sent.filter((s) => s.box).length, count = boxes(); C.tabs = [tab(10)]; C.t.changed(); C.t.again(); await new Promise((r) => setTimeout(r, 2200)); await C.done();
+  check("and sends no more by itself", boxes() === count && C.t.state(C.meta).need === "other", boxes() - count);
   C.root = user; C.t.vaultOpened(); await C.done(); const joined = await C.sees();
   check("the right vault opened: goes on with them", C.t.state(C.meta).need === "" && joined.length === 2, joined);
   C.root = randomBytes(64); C.t.forget(C.meta); const forgot = { need: C.t.state(C.meta).need, key: C.saved.tabs.key };
@@ -142,6 +142,14 @@ try {
   check("turned off: gone for the others, and what was sent before does not bring it back", !A.meta.tabs && !!was && late.late > 0 && !left.some((s) => /집/.test(s)), { late, left });
   check("the server's file is one, apart from the bookmarks', and has none of it", files().length === 1 && !/made-up|쪽/.test(readFileSync(join(c.dir, "rove", files()[0]), "latin1")), files());
 
+  { // two on the same new key, when a third began anew with it: goes on by itself. And a vault given a new key
+    const root = randomBytes(64); A.on = true; A.meta.tabs = undefined; A.root = root; A.t.on(); await A.done(); const need = A.t.state(A.meta).need;
+    const F = await rove("여섯째", [tab(6)], root); F.t.on(); await F.done(); await F.t.start(); A.t.again(); await new Promise((r) => setTimeout(r, 400)); const goes = A.t.state(A.meta).need, both = await F.sees();
+    check("the key that was in the way is gone: goes on by itself", need === "other" && goes === "" && both.length === 1, { need, goes, both });
+    const before = A.meta.tabs.kid; A.root = randomBytes(64); A.t.vaultOpened(); await A.done();
+    check("the vault got a new key: the old one is used no more, and it asks", A.meta.tabs.kid !== before && A.t.state(A.meta).need === "other", A.t.state(A.meta));
+    A.root = F.root = C.root; for (const r of [A, F]) { r.t.vaultOpened(); await r.done(); } await F.t.start(); for (const r of [C, B]) { r.start(); r.t.again(); await r.done(); } await A.t.off(A.meta); A.on = false; await F.t.off(F.meta); F.on = false;
+  }
   { // 새로 시작 pressed, and another vault opened before its turn came: it was not said for that one's key
     const E = await rove("다섯째", [tab(1)], randomBytes(64)); E.t.on(); await E.done(); const need = E.t.state(E.meta).need;
     E.t.look(); const said = E.t.start(); E.root = randomBytes(64); E.t.forget(E.meta); E.t.vaultOpened(); await said; await E.done(); C.start(); const left = await C.sees();

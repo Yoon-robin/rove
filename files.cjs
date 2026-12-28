@@ -4,7 +4,7 @@
 // (<name>.broken, for a look by hand), never written over as if it had been empty, and the last start's
 // good copy (<name>.bak) is used. `copied`: which names have one → what a right one looks like. What the
 // user deletes must not live on in those: renewCopies().
-const { closeSync, copyFileSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } = require("node:fs");
+const { closeSync, copyFileSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } = require("node:fs");
 const { open } = require("node:fs/promises");
 const { join } = require("node:path");
 
@@ -28,6 +28,7 @@ function putNow(path, text) {
 function files({ home, copied = {}, log = () => {} }) {
   const at = (name) => join(home, name);
   const good = new Set(); // what is on the disk is what Rove has: may become the copy
+  const lost = new Set(); // could not be read at this start: Rove has an older copy of it, or none
   const unread = new Set(); // there, but held by something: put aside before it is written over
   const waiting = new Map(); // name → { value, timer (null: gave up till the next change), tries }
   const writing = new Map(); // name → { value }: being written now
@@ -48,6 +49,7 @@ function files({ home, copied = {}, log = () => {} }) {
   function load(name, fallback) {
     const right = (v) => !!v && typeof v === "object" && (!fallback || Array.isArray(v) === Array.isArray(fallback)) && (!copied[name] || copied[name](v));
     try { const v = read(at(name), right); good.add(name); return v; } catch (e) {
+      lost.add(name);
       if (e.code !== "ENOENT") {
         log(`${name} 못 읽음: ${e.code || e.name}`); // not e.message: JSON's quotes what is in the file
         try { aside(name); } catch { /* before the first write, then */ }
@@ -58,13 +60,14 @@ function files({ home, copied = {}, log = () => {} }) {
     try { const v = read(at(name) + ".bak", right); log(`${name} 지난번 것으로 되살림`); save(name, v, true); return v; } catch { return fallback; }
   }
 
+  // now: true when it is on the disk
   function save(name, value, now) {
     const w = waiting.get(name);
     if (now) {
       clearTimeout(w?.timer);
       waiting.delete(name);
       if (writing.has(name)) writing.get(name).old = true; // on its way: does not come after this one
-      try { if (unread.has(name)) aside(name); putNow(at(name), JSON.stringify(value)); good.add(name); } catch (e) { later(name, value, 0, e); }
+      try { if (unread.has(name)) aside(name); putNow(at(name), JSON.stringify(value)); good.add(name); return true; } catch (e) { later(name, value, 0, e); return false; }
     } else if (w) { // the clock already runs: a page changing its title all the time must not put it off
       w.value = value;
       if (!w.timer) { w.tries = 0; w.timer = setTimeout(write, WAIT, name); }
@@ -101,11 +104,24 @@ function files({ home, copied = {}, log = () => {} }) {
   function keepCopies(names = Object.keys(copied)) {
     for (const name of names) if (good.has(name)) try { copyFileSync(at(name), at(name) + ".bak.new"); renameSync(at(name) + ".bak.new", at(name) + ".bak"); } catch (e) { log(`${name} 사본 못 만듦: ${e.code}`); }
   }
-  // the user deleted something of these: every older copy goes, and one without it takes their place
+  // the user deleted something of these: every older copy goes, and one without it takes their place. True: none is left
   function renewCopies(...names) {
-    for (const name of names) for (const end of [".bak", ".bak.new", ".broken", ".tmp"]) gone(at(name) + end);
+    const old = names.flatMap((name) => [".bak", ".bak.new", ".broken", ".tmp"].map((end) => at(name) + end));
+    old.forEach(gone);
+    const clean = !old.some((path) => existsSync(path));
     keepCopies(names.filter((n) => copied[n]));
+    return clean;
   }
-  return { load, save, flush, keepCopies, renewCopies };
+  // not kept any more: it and every copy. True: nothing of it is left
+  function drop(name) {
+    clearTimeout(waiting.get(name)?.timer);
+    waiting.delete(name);
+    if (writing.has(name)) writing.get(name).old = true;
+    good.delete(name);
+    const all = ["", ".new", ".bak", ".bak.new", ".broken", ".tmp"].map((end) => at(name) + end);
+    all.forEach(gone);
+    return !all.some((path) => existsSync(path));
+  }
+  return { load, save, flush, keepCopies, renewCopies, drop, lost };
 }
 module.exports = { files, putNow, gone };

@@ -1,0 +1,201 @@
+// The Robin 계정 in Rove (docs/decisions ADR-008), as Chrome has the Google one: signed in on the web is signed in
+// here. There is no second login: who it is, is asked of RobinCloud with this browser's own cookie, and a cookie
+// that changes only makes it ask again. Bookmarks and settings go to the account when the user turns that on
+// (sync.cjs works out what); passwords are RobinPass's own.
+//
+// account.json: { who: { id, user, display, photo }, on, stopped, since, gone, past, kept } — whose this PC's bookmarks
+// are, and how far the two agree. It is written after bookmarks.json: cut off between, the same is only told again.
+// When they become another account's or nobody's it goes last: whatever cannot be done, they are still known to be this one's.
+// stopped: another account signed in meanwhile, so what was done here since may be somebody else's: it goes on when the
+// user says so. past: the last deletions told, for a server that got an old backup back. clear: signed out, and they
+// are to go from this PC.
+const { createHash } = require("node:crypto");
+const { name, changes, apply, fits } = require("./sync.cjs");
+
+const NAME = "account.json";
+const SOON = 2000; // a burst of changes is one request
+const EVERY = 5 * 60e3;
+const PAST = 300;
+const BACK = 60e3; // looked at again when the window comes to the front, at most this often
+
+// bookmarks, settings: { get(), set(v) }; settings' get gives { key: value } of those kept alike; both have it on the
+// disk when they return (and no older copy of what was deleted), false when they could not. lost: names of files whose last writing could not be read
+function account({ origin, ses, files, lost, bookmarks, settings, tell, signedIn = () => {}, log }) {
+  let meta = files.load(NAME, null);
+  let live = "asking"; // asking | in | out | away (no network)
+  let who = null; // signed in on the web now
+  const owed = new Set(); // what could not be put on the disk: the next time it is, whatever is new
+  let busy = null, again = false, fail = "", at = 0, looked = 0, soon = 0, asked = 0, wanted = 0;
+  const save = () => files.save(NAME, meta, true);
+  const strip = (list) => list.map(({ v, d, ...b }) => b);
+  const put = (what, name, ...how) => { const ok = what.set(...how); if (ok) owed.delete(name); else owed.add(name); return ok; };
+  if (!meta && bookmarks.get().some((b) => b.v)) bookmarks.set(strip(bookmarks.get()));
+  // an older copy of any: all of it again, nothing taken for deleted. Kept, for a start that ends before it is
+  if (meta && ["bookmarks.json", "settings.json", NAME].some((n) => lost.has(n))) { Object.assign(meta, { since: 0, kept: {} }); save(); }
+
+  const local = () => ({ bookmarks: bookmarks.get(), gone: meta.gone, settings: settings.get(), kept: meta.kept });
+  const mine = () => !!meta && (!who || who.id === meta.who.id);
+  const going = () => !!meta?.on && live !== "out" && mine();
+  // → { status, body }; status 0: not reached
+  async function ask(path, body, idle) {
+    try {
+      const r = await ses.fetch(`${origin}/api/rove/${path}`, {
+        method: body ? "POST" : "GET", body: body && JSON.stringify(body), credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(20e3),
+        headers: { "x-robin-rove": "1", ...(idle ? { "x-robin-idle": "1" } : {}), ...(body ? { "content-type": "application/json" } : {}) },
+      });
+      return { status: r.status, body: r.status === 200 ? await r.json() : null };
+    } catch { return { status: 0, body: null }; }
+  }
+
+  // who is signed in on the web now. idle: nobody asked, so the login is not made longer
+  async function look(idle) {
+    let came = false;
+    const turn = ++asked;
+    looked = Date.now();
+    const r = await ask("me", null, idle);
+    if (turn !== asked) return; // asked again since
+    if (r.status === 200 && r.body?.id) {
+      const { id, user, display, photo } = r.body;
+      came = live !== "in" || who?.id !== id;
+      who = { id: String(id), user: String(user), display: String(display || ""), photo: typeof photo === "string" && photo.length === 36864 ? photo : "" };
+      live = "in";
+      if (mine() && JSON.stringify(meta.who) !== JSON.stringify(who)) { meta.who = who; save(); }
+      if (meta?.on && !mine()) { Object.assign(meta, { on: false, stopped: true }); save(); }
+    } else if (r.status === 401) { live = "out"; who = null; } else live = "away";
+    tell();
+    if (came && wanted > Date.now() - 15 * 60e3) { wanted = 0; signedIn(); } // (its box is drawn from what was just told)
+  }
+
+  // tells what changed here and takes what changed elsewhere, till there is nothing more
+  function run(idle) {
+    if (!going()) return Promise.resolve();
+    if (busy) { again = true; return busy; }
+    clearTimeout(soon); soon = 0;
+    busy = (async () => {
+      do { again = false; } while ((await once(idle) || again) && going());
+    })().catch((e) => { fail = "server"; log(`계정과 맞추지 못함: ${e.message}`); }).finally(() => { busy = null; tell(); });
+    tell();
+    return busy;
+  }
+  // true: there is more
+  async function once(idle) {
+    const at0 = meta;
+    name(bookmarks.get());
+    const { list, left } = changes(local());
+    // one never told is on the disk under its name first: told and then forgotten here, it would be made a second time
+    if (list.some((c) => c.url && !c.del && !c.v) && !put(bookmarks, "bookmarks", bookmarks.get())) { fail = "disk"; return false; }
+    const r = await ask("sync", { account: at0.who.id, since: at0.since, changes: list }, idle && !list.length);
+    if (meta !== at0 || !meta.on) return false; // signed out, or another account's, meanwhile: this answer is nobody's
+    if (r.status === 401) { live = "out"; who = null; return false; }
+    if (r.status === 409) { await look(idle); return false; }
+    if (r.status !== 200) { fail = r.status ? "server" : "away"; if (!r.status) live = "away"; return false; }
+    live = "in";
+    if (r.body.back) { // the server has an older copy back: joined again as for the first time, nothing of it written over
+      if (!at0.since) throw new Error("처음부터도 안 됨");
+      if (!put(bookmarks, "bookmarks", strip(bookmarks.get()))) { fail = "disk"; return false; }
+      Object.assign(meta, { since: 0, kept: {} });
+      save();
+      return true;
+    }
+    // told as deleted once, and there again: an old backup is back. Told again
+    const there = new Set(r.body.items.map((it) => `${it.k} ${it.url}`)), undone = meta.past.filter((g) => there.has(`${g.k} ${g.url}`));
+    meta.gone.push(...undone);
+    const got = apply(local(), r.body, list);
+    // the number goes on only with what it stands for on the disk
+    if ((got.changed || owed.has("bookmarks") || list.some((c) => c.url)) && !put(bookmarks, "bookmarks", got.bookmarks, got.deleted || owed.has("bookmarks"))) { fail = "disk"; return false; }
+    if ((Object.keys(got.set).length || owed.has("settings")) && !put(settings, "settings", got.set)) { fail = "disk"; return false; }
+    const told = list.filter((c) => c.del).map(({ url, k }) => ({ url, k }));
+    Object.assign(meta, { since: r.body.rev, gone: got.gone, kept: got.kept, past: [...meta.past.filter((g) => !undone.includes(g)), ...told].slice(-PAST) });
+    if (!save()) { fail = "disk"; return false; }
+    fail = r.body.full ? "full" : "";
+    at = Date.now();
+    return !fail && (left > 0 || undone.length > 0);
+  }
+
+  // something was saved: told in a moment, if it is anything the account has
+  function changed() {
+    if (!meta?.on || soon) return;
+    soon = setTimeout(() => { soon = 0; if (meta?.on && changes(local(), 1).list.length) { if (busy) again = true; else run(); } }, SOON);
+    soon.unref?.();
+  }
+  // a bookmark the user took off: written down before it is gone from bookmarks.json
+  function removed(list) {
+    if (!meta) return;
+    meta.gone = [...meta.gone, ...list.filter((b) => b.k && fits(b)).map(({ url, k }) => ({ url, k }))].slice(-10000);
+    save();
+  }
+  // this PC's bookmarks stop being that account's: list is what stays of them. Whose they are goes last, so that what
+  // fails on the way is only tried again, and never joined to the next account's. True: done
+  function release(list, deleted, more) {
+    Object.assign(meta, { on: false, since: 0, gone: [], past: [], kept: {} }, more);
+    if (!save() || !put(bookmarks, "bookmarks", list, deleted) || !files.drop(NAME)) return false;
+    meta = null;
+    return true;
+  }
+  // turned on. as: "join" (this PC's and the account's together) or "replace" (the account's only)
+  function connect(as) {
+    if (live !== "in" || !who) return;
+    if (meta?.who.id !== who.id) {
+      const only = as === "replace", list = only ? [] : strip(bookmarks.get());
+      if (!(meta ? release(list, only) : put(bookmarks, "bookmarks", list, only))) { fail = "disk"; return tell(); }
+      meta = { who, on: true, since: 0, gone: [], past: [], kept: {} };
+    } else Object.assign(meta, { on: true, stopped: false, clear: false });
+    fail = "";
+    save();
+    run();
+  }
+  function off() {
+    if (!meta) return;
+    meta.on = false; again = false;
+    clearTimeout(soon); soon = 0;
+    save(); tell();
+  }
+  // the account's bookmarks off this PC. What could not be taken off is said, and tried again from the box
+  function clear() {
+    if (meta) fail = release([], true, { clear: true }) ? "" : "clear";
+  }
+  if (meta?.clear) clear(); // could not be, before Rove ended
+  // signed out here: what this PC has first, so that it is so whatever comes next. The login ends on the server too
+  // (in Mail, AI and Get with it), and the cookie goes even when the server cannot be reached
+  async function leave(keep) {
+    if (!mine()) { /* what is here is another account's: it stays that one's */ }
+    else if (keep) { meta = { ...meta, on: false }; save(); }
+    else clear();
+    who = null; live = "out"; asked++;
+    if (keep) fail = "";
+    tell();
+    const r = await ask("logout", {});
+    if (r.status !== 200) log("로그아웃을 서버에 못 알림: 이 PC에서만 나옴");
+    for (const c of await ses.cookies.get({ url: `${origin}/` }).catch(() => [])) if (isLogin(c)) await ses.cookies.remove(`${origin}/`, c.name).catch(() => {});
+    await look(true);
+  }
+
+  const isLogin = (c) => /^(__Host-cloud|cloud_session)$/.test(c.name);
+  const host = new URL(origin).hostname;
+  let stirred = 0;
+  function watch() {
+    ses.cookies.on("changed", (_e, c) => {
+      if (!isLogin(c) || c.domain?.replace(/^\./, "") !== host) return;
+      clearTimeout(stirred);
+      stirred = setTimeout(() => look().then(() => run()), 700);
+    });
+    look().then(() => run());
+    setInterval(() => { if (meta?.on) run(true); }, EVERY).unref?.();
+  }
+  let drawn = "", face = ""; // the picture's name: the screens ask for it again only when this changes
+  // counting: the box is open, or something is wrong: how much is not in the account yet
+  function state(counting) {
+    const shown = who || (meta && (meta.on || live !== "out") ? meta.who : null), photo = shown?.photo || "";
+    if (photo !== drawn) { drawn = photo; face = photo && createHash("sha256").update(photo).digest("base64url").slice(0, 10); }
+    const other = !!who && !!meta && who.id !== meta.who.id;
+    const waiting = meta && (counting || (meta.on && (fail || live !== "in"))) ? changes(local(), 1e6).list.length : 0;
+    return { live, user: shown?.user || "", display: shown?.display || "", face, on: !!meta?.on && !other, bound: !!meta && !other && !!shown,
+      stopped: !!meta?.stopped && !!shown && !other, busy: !!busy, at, fail, waiting, other: other ? meta.who.user : "" };
+  }
+  return { state, look, run, changed, removed, connect, off, leave, watch, clear() { clear(); tell(); },
+    want() { wanted = Date.now(); },
+    // the window is in front again, or the panel open
+    back(now) { if (now || Date.now() - looked > BACK) return look().then(() => run()); },
+    photo: () => (state(), drawn), get meta() { return meta; } };
+}
+module.exports = { account };

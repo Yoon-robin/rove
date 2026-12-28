@@ -172,6 +172,7 @@ rove.on("rove:state", (s) => {
   if (open?.kind === "drawer" && panel !== "history") draw();
   if (open?.kind === "pass" && s.pass?.state !== was) { pmsg = ""; draw(); }
   else if (open?.kind === "pass" && s.pass?.synced !== fetched && !pbusy && !pagain) draw(); // (not over a password being typed)
+  if (open?.kind === "account") drawAccount();
   if (open?.kind === "site") drawSite(true);
   if (open?.kind === "tabs") drawTabs();
   if (open?.kind === "group") groupShown();
@@ -186,6 +187,7 @@ rove.on("rove:overlay", (what, moving) => {
   if (what?.kind !== was) document.body.classList.toggle("keyed", !!what?.keyed);
   if (what?.kind === "drawer") { if ((was !== "drawer" || what.panel) && (what.panel || panel) !== panel) { panel = what.panel; query = ""; } sure = false; seek = !!what.keyed; }
   if (what?.kind === "pass" && was !== "pass") { pq = ""; pmsg = ""; ppeek = undefined; psecond = null; pagain = null; }
+  if (what?.kind === "account" && was !== "account") leavingAccount = false;
   if (what?.kind !== "pass") stopTick();
   if (what?.kind === "site" && was !== "site") { siteSure = false; siteMsg = null; siteKey = ""; }
   if (what?.kind === "tabs" && was !== "tabs") { tq = ""; tsel = 0; }
@@ -207,6 +209,7 @@ function draw() {
   if (open.kind === "search") return drawSearch();
   if (open.kind === "drawer") return drawDrawer();
   if (open.kind === "pass") return drawPass();
+  if (open.kind === "account") return drawAccount();
   if (open.kind === "site") return drawSite();
   if (open.kind === "share") return drawShare();
   if (open.kind === "tabs") return drawTabs();
@@ -803,6 +806,62 @@ function drawSearch() {
   root.querySelectorAll("[data-pick]").forEach((b) => b.addEventListener("click", () => { const [key, k] = b.dataset.pick.split(":"); rove.send("rove:engine", key, k); }));
   root.querySelectorAll("[data-suggest]").forEach((b) => b.addEventListener("click", () => rove.send("rove:suggest-kind", b.dataset.suggest, b.getAttribute("aria-checked") !== "true")));
   (was && root.querySelector(`.pop.search ${was}`) || root.querySelector(`.pop.search [data-pick="engine:${s.engine}"]`))?.focus({ preventScroll: again });
+}
+
+// ---- the Robin 계정 (account.cjs) -----------------------------------------------------------
+let leavingAccount = false; // 로그아웃 pressed: what stays on this PC is asked first
+const ago = (at) => { const m = Math.floor((Date.now() - at) / 60e3); return m < 1 ? "방금 맞췄어요" : m < 60 ? `${m}분 전에 맞췄어요` : `${new Date(at).toTimeString().slice(0, 5)}에 맞췄어요`; };
+function accountLine(a) {
+  const waits = a.waiting ? ` · ${a.waiting}개 기다려요` : "";
+  if (a.stopped) return { text: `다른 계정이 로그인해서 멈췄어요${waits}`, bad: true };
+  if (a.live === "out") return { text: `로그인이 끝났어요${waits}`, bad: true };
+  if (a.fail === "disk") return { text: "이 PC에 저장하지 못했어요", bad: true };
+  if (a.fail === "full") return { text: `계정이 가득 찼어요${waits}`, bad: true };
+  if (a.live === "away" || a.fail === "away") return { text: `연결이 안 돼요${waits}` };
+  if (a.fail) return { text: `맞추지 못했어요${waits}`, bad: true };
+  return { text: a.at ? ago(a.at) : "맞추는 중" };
+}
+function drawAccount() {
+  const a = state.account;
+  if (!a) return;
+  const box = root.querySelector(".pop.account"), el = document.activeElement;
+  const was = box?.contains(el) && el.dataset.do;
+  const button = (d, name, main) => `<button class="rk-btn${main ? " rk-btn--primary" : ""}" data-do="${d}">${name}</button>`;
+  const item = (d, ico, name) => `<button class="rk-menu__item" data-do="${d}">${icon(ico)}${name}</button>`;
+  const say = (text, bad) => `<p class="say${bad ? " alarm" : ""}" role="status">${esc(text)}</p>`;
+  let body;
+  if (!a.user && a.fail === "clear") body = `<div class="none">${icon("user")}<b>Robin 계정</b></div>${say("즐겨찾기를 이 PC에서 지우지 못했어요", true)}<div class="acts">${button("clear", "다시 지우기", true)}</div>`;
+  else if (!a.user) body = `<div class="none">${icon("user")}<b>Robin 계정</b></div><div class="acts">${button("join", "계정 만들기")}${button("signin", "로그인", true)}</div>`;
+  else {
+    const who = `<div class="who"><span class="face" aria-hidden="true"></span><div class="w"><b>${esc(a.display || a.user.split("@")[0])}</b><small>${esc(a.user)}</small></div></div>`;
+    const waits = a.waiting ? say(`계정에 아직 없는 것이 ${a.waiting}개 있어요`, true) : "";
+    if (leavingAccount) {
+      body = `${who}<hr>${say("이 PC의 즐겨찾기")}${waits}<div class="acts">${button("leave-clear", "지우고 로그아웃")}${button("leave-keep", "남기고 로그아웃", true)}</div>`;
+    } else if (a.other) {
+      body = `${who}<hr>${say(`이 PC의 즐겨찾기는 ${a.other} 것이에요`)}${waits}<div class="acts">${button("replace", "이 계정 것만")}${button("connect", "합치기", true)}</div><hr>${item("manage", "sliders", "계정 관리")}${item("leave", "out", "로그아웃")}`;
+    } else {
+      const line = a.on || a.stopped || a.fail === "disk" ? accountLine(a) : null;
+      body = `${who}<hr>
+        <div class="switchrow">${icon("star")}<span>즐겨찾기와 설정 맞추기</span><button class="rk-switch" role="switch" data-do="sync" aria-checked="${a.on}" aria-label="즐겨찾기와 설정 맞추기"${a.live === "in" || a.on ? "" : " disabled"}></button></div>
+        ${line ? `<div class="switchrow site"><small class="line${line.bad ? " alarm" : ""}" role="status">${esc(line.text)}</small></div>` : ""}
+        ${a.on && a.live === "out" ? `<div class="acts">${button("signin", "다시 로그인", true)}</div>` : ""}
+        <hr>${item("manage", "sliders", "계정 관리")}${item("leave", "out", "로그아웃")}`;
+    }
+  }
+  paint(`<div class="scrim"></div><div class="pop menu account rk-menu" role="dialog" aria-label="Robin 계정">${body}</div>`);
+  const face = root.querySelector(".pop .face");
+  if (face) drawFace(face, a);
+  root.querySelector(".scrim").addEventListener("mousedown", shut);
+  root.querySelectorAll("[data-do]").forEach((b) => b.addEventListener("click", () => {
+    const d = b.dataset.do;
+    if (d === "sync") rove.send("rove:account", a.on ? "off" : "connect");
+    else if (d === "leave" && a.bound) { leavingAccount = true; drawAccount(); if (a.on) rove.send("rove:account", "again"); }
+    else if (d === "leave") rove.send("rove:account", "leave", true);
+    else if (d === "leave-keep" || d === "leave-clear") { leavingAccount = false; rove.send("rove:account", "leave", d === "leave-keep"); }
+    else if (d === "replace") rove.send("rove:account", "connect", "replace");
+    else rove.send("rove:account", d);
+  }));
+  (was && root.querySelector(`.pop.account [data-do="${was}"]:not(:disabled)`) || root.querySelector(".pop.account .rk-btn--primary, .pop.account button:not(:disabled)"))?.focus({ preventScroll: again });
 }
 
 // ---- the shortcuts (≡ 단축키): every one is main.cjs keyAction's (test/shortcut-list.mjs checks) ----

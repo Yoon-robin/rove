@@ -1,0 +1,81 @@
+// node test/drive.mjs test/account.mjs: the Robin 계정 in Rove's own window (account.cjs, ui/overlay.js drawAccount),
+// against RobinCloud's own server on this PC (test/cloud.cjs; without it, said and ended). Signing in on the page is
+// signing in here; the box turns it on and off and signs out; a page can neither ask as Rove nor hear of it; a private
+// window has none of it. The rules of telling and taking are account-sync.mjs's. No network. Prints ok or FAIL.
+import { createRequire } from "node:module";
+import { rmSync } from "node:fs";
+const c = await createRequire(import.meta.url)("./cloud.cjs").cloud();
+c?.server.unref();
+process.on("exit", () => { if (c) try { c.server.closeAllConnections(); rmSync(c.dir, { recursive: true, force: true }); } catch { /* the system's temp */ } });
+export const env = c ? { ROVE_ACCOUNT: c.origin } : {};
+
+const H = `globalThis.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+globalThis.CHECK = (name, ok, got) => (ok ? "ok   " : "FAIL ") + name + ": " + JSON.stringify(got);
+globalThis.UNTIL = async (f, ms = 6000) => { for (const t = Date.now(); Date.now() - t < ms; await sleep(50)) { const v = await f(); if (v) return v; } return null; };
+globalThis.BAR = (js) => R.win.webContents.executeJavaScript(js);
+globalThis.POP = (js) => R.overlay.webContents.executeJavaScript(js);
+globalThis.BOX = () => POP("document.querySelector('.pop.account')?.innerText.replace(/\\\\s+/g, ' ').trim() || ''");
+globalThis.PRESS = async (d) => { await POP("document.querySelector('.pop.account [data-do=\\"" + d + "\\"]').click(), 1"); await sleep(150); };
+globalThis.AT = process.env.ROVE_ACCOUNT;
+globalThis.SIGN = async (user) => { const t = R.newTab(AT + "/"); await UNTIL(() => t.view.webContents.getURL().startsWith(AT) && !t.view.webContents.isLoading());
+  return t.view.webContents.executeJavaScript("fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: '" + user + "', password: 'pw-" + user + "' }) }).then((r) => r.status)"); };
+globalThis.STAR = (url, title) => { R.bookmarks.push({ url, title, at: Date.now() }); };`;
+
+export default !c ? [{ js: `return "ok    RobinCloud's server is not on this PC: not tried";` }] : [
+  { js: H + `await UNTIL(() => R.robin.state().live === "out");
+    const bar = await BAR("(() => { const b = document.getElementById('account'); return { hidden: b.hidden, known: b.classList.contains('known'), title: b.title }; })()");
+    await BAR("document.getElementById('account').click(), 1"); const box = await UNTIL(BOX);
+    await R.shot(process.env.SHOTS ? process.env.SHOTS + "/out.png" : process.env.ROVE_HOME + "/s.png");
+    return CHECK("signed out: a button in the toolbar, its box offers to sign in", !bar.hidden && !bar.known && /로그인/.test(box) && R.robin.meta === null, { bar, box });` },
+  { js: `const n = R.tabs.length; await PRESS("signin"); const went = await UNTIL(() => R.tabs.length > n && R.active.url.startsWith(AT + "/"));
+    const status = await SIGN("ann"); const user = await UNTIL(() => R.robin.state().user);
+    const box = await UNTIL(async () => /맞추기/.test(await BOX()) && BOX());
+    const bar = await BAR("(() => { const b = document.getElementById('account'); return { face: document.getElementById('face').textContent, known: b.classList.contains('known'), title: b.title }; })()");
+    await R.shot(process.env.SHOTS ? process.env.SHOTS + "/in.png" : process.env.ROVE_HOME + "/s.png");
+    return CHECK("로그인 opens the account's page; signed in there is signed in here, and the box comes to go on", !!went && status === 200 && user === "ann@yoonrobin.xyz" && bar.known && bar.face === "A" && /맞추기/.test(box || ""), { went, urls: R.tabs.map((t) => t.url), status, user, bar, box });` },
+  { js: `STAR("https://made-up.example/1", "하나"); const off = R.robin.meta; await sleep(2500); const none = R.robin.meta === null;
+    await PRESS("sync"); const at = await UNTIL(() => R.robin.meta?.since && !R.robin.state().busy); const box = await UNTIL(async () => /방금/.test(await BOX()) && BOX());
+    const on = await POP("document.querySelector('.pop.account .rk-switch').getAttribute('aria-checked')");
+    await R.shot(process.env.SHOTS ? process.env.SHOTS + "/on.png" : process.env.ROVE_HOME + "/s.png");
+    return CHECK("turned on by hand only: the bookmark is in the account", none && off === null && !!at && on === "true" && R.bookmarks[0].v > 0, { none, on, box, marks: R.bookmarks });` },
+  { js: `R.hideOverlay(); const t = R.newTab("data:text/html,x"); await sleep(400);
+    const page = await R.tabs.find((x) => x.url.startsWith(AT)).view.webContents.executeJavaScript("typeof window.rove");
+    const other = await t.view.webContents.executeJavaScript("fetch('" + AT + "/api/rove/me', { credentials: 'include', headers: { 'x-robin-rove': '1' } }).then((r) => 'read ' + r.status, () => 'refused')");
+    R.closeTab(t);
+    return CHECK("another site's page can not ask as Rove does, and no page hears of the account", page === "undefined" && other === "refused", { page, other });` },
+  { js: `await R.robin.run(); const { v, ...b } = R.bookmarks[0];
+    // the keys a person uses: Ctrl+D on a page, 이름 바꾸기 and × in the drawer's words
+    const send = (name, ...a) => process.mainModule.require("electron").ipcMain.emit(name, { sender: R.win.webContents, senderFrame: R.win.webContents.mainFrame }, ...a);
+    send("rove:bookmark-rename", b.url, "새 이름"); const dirty = R.bookmarks[0].d; const told = await UNTIL(() => !R.bookmarks[0].d && R.bookmarks[0].v !== v);
+    send("rove:unstar", b.url); const written = R.robin.meta.gone.length; const went = await UNTIL(() => !R.robin.meta.gone.length);
+    return CHECK("renamed and taken off here: told within a moment, by itself", dirty === 1 && !!told && written === 1 && !!went && !R.bookmarks.length, { dirty, told, written, went });` },
+  { js: `const send = (name, ...a) => process.mainModule.require("electron").ipcMain.emit(name, { sender: R.win.webContents, senderFrame: R.win.webContents.mainFrame }, ...a);
+    const h = { "x-robin-rove": "1", "content-type": "application/json" }, ses = R.session();
+    // another PC of the same account: the tabs at the left, another search engine; and what no Rove knows
+    const { id } = R.robin.meta.who, kept = R.robin.meta.kept;
+    const r = await ses.fetch(AT + "/api/rove/sync", { method: "POST", headers: h, body: JSON.stringify({ account: id, since: 0, changes: [{ set: "vertical", value: true, v: kept.vertical.v }, { set: "engine", value: "naver", v: kept.engine.v }, { set: "suggestOff", value: "bad", v: kept.suggestOff.v }, { set: "later", value: 1 }] }) });
+    await R.robin.run(); await sleep(600);
+    const s = R.snapshot(), shown = await BAR("document.getElementById('side').hidden");
+    const got = { status: r.status, vertical: s.vertical, engine: s.engine, shown, off: R.settings.suggestOff, later: R.settings.later };
+    send("rove:vertical", false); send("rove:engine", "engine", "google"); await R.robin.run(); await sleep(300);
+    return CHECK("settings of another PC are put on here at once, and only what a setting may be", got.vertical === true && got.engine === "Naver" && got.shown === false && Array.isArray(got.off) && got.later === undefined && R.robin.meta.kept.vertical.was === false, got);` },
+  { js: `R.createWindow({ priv: true }); await UNTIL(() => R.cur.private && !R.win.webContents.isLoading()); await sleep(600);
+    const hidden = await BAR("document.getElementById('account').hidden"), s = R.snapshot().account, pass = R.snapshot().pass.email; const face = await BAR("rove.ask('rove:face')");
+    R.win.close(); await sleep(500); R.use(R.windows.find((w) => !w.gone)); await sleep(100);
+    return CHECK("a private window has no account, not even its address", hidden === true && s === null && pass === "" && face === "" && R.snapshot().pass.email === "ann@yoonrobin.xyz", { hidden, s, pass, now: R.snapshot().pass.email });` },
+  { js: `STAR("https://made-up.example/2", "둘"); await R.robin.run(); await R.shot(process.env.ROVE_HOME + "/s.png");
+    await BAR("document.getElementById('account').click(), 1"); await UNTIL(BOX); await PRESS("leave"); const ask = await BOX(); await sleep(300);
+    await R.shot(process.env.SHOTS ? process.env.SHOTS + "/leave.png" : process.env.ROVE_HOME + "/s.png");
+    await PRESS("leave-clear"); await UNTIL(async () => !(await R.session().cookies.get({ url: AT, name: "cloud_session" })).length); await sleep(400);
+    const all = (await R.session().cookies.get({ url: AT })).map((c) => c.name).filter((n) => n === "cloud_session"), cookies = all.length, box = await BOX();
+    const FS = process.mainModule.require("node:fs"), left = FS.readdirSync(process.env.ROVE_HOME).filter((f) => /^account/.test(f));
+    return CHECK("지우고 로그아웃: asked first, then no login, no bookmarks, no file of it", /지우고 로그아웃/.test(ask) && cookies === 0 && !R.bookmarks.length && !left.length && /로그인/.test(box) && R.settings.vertical === false, { ask, all, left, box });` },
+  { js: `R.hideOverlay(); await SIGN("ann"); await UNTIL(() => R.robin.state().live === "in"); await sleep(200); const by = !!(await BOX()); R.robin.connect("join"); await R.robin.run(); const back = R.bookmarks.map((b) => b.title);
+    await R.session().cookies.remove(AT + "/", "cloud_session"); await UNTIL(() => R.robin.state().live === "out");
+    const asks = await UNTIL(() => BAR("document.getElementById('account').classList.contains('asks')")); await BAR("document.getElementById('account').click(), 1"); await UNTIL(BOX); await sleep(300); const box = await BOX();
+    await R.shot(process.env.SHOTS ? process.env.SHOTS + "/ended.png" : process.env.ROVE_HOME + "/s.png");
+    return CHECK("signed out on the page: it waits, says so, keeps the bookmarks; and the box does not come unasked", !by && back.join() === "둘" && !!asks && /다시 로그인/.test(box) && R.bookmarks.length === 1, { by, back, asks, box });` },
+  { js: `await SIGN("bob"); await UNTIL(() => R.robin.state().other); R.showOverlay({ kind: "account" }); await UNTIL(BOX); await sleep(400); const box = await BOX();
+    await R.shot(process.env.SHOTS ? process.env.SHOTS + "/other.png" : process.env.ROVE_HOME + "/s.png");
+    return CHECK("another account signs in: nothing goes to it till it is chosen", /ann@yoonrobin\\.xyz 것이에요/.test(box) && /합치기/.test(box) && R.robin.meta.who.user === "ann@yoonrobin.xyz", box);` },
+];

@@ -245,6 +245,25 @@ body.overlay { overflow: hidden; background: transparent; user-select: none; }
 .pop.menu { top: 82px; right: 8px; width: 248px; max-height: calc(100vh - 90px); overflow-y: auto; overscroll-behavior: contain; }
 body.vertical .pop.menu { top: 46px; max-height: calc(100vh - 54px); }
 body.vertical .pop.tabfind { top: 48px; }
+/* the Robin 계정: its face in the toolbar, and its box */
+.face { display: grid; place-items: center; flex: none; width: 22px; height: 22px; overflow: hidden; border-radius: 50%; background: var(--rk-control); box-shadow: inset 0 0 0 1px var(--rk-control-line); color: var(--rk-head); font-size: 11px; font-weight: var(--rk-w-strong); line-height: 1; }
+.face canvas { width: 100%; height: 100%; }
+.btn.account { position: relative; }
+.btn.account.known > .rk-ico { display: none; }
+.btn.account.asks::after { content: ""; position: absolute; right: 4px; bottom: 4px; width: 8px; height: 8px; border-radius: 50%; background: var(--rk-alarm); box-shadow: 0 0 0 2px var(--rk-page); }
+.pop.menu.account { width: 300px; }
+.account .who { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 2px 10px; }
+.account .who .face { width: 36px; height: 36px; font-size: 15px; }
+.account .who .w { flex: 1; min-width: 0; }
+.account .who b, .account .who small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.account .who b { color: var(--rk-head); font-size: 14px; font-weight: var(--rk-w-strong); line-height: 20px; }
+.account .who small { color: var(--rk-faint); font-size: 12px; line-height: 17px; }
+.account .none { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 10px; color: var(--rk-head); }
+.account .none b { font-size: 14px; font-weight: var(--rk-w-strong); }
+.account .say { margin: 0; padding: 4px 10px; color: var(--rk-text); font-size: 13px; line-height: 19px; word-break: keep-all; overflow-wrap: anywhere; }
+.account .acts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; padding: 8px 6px 6px; }
+.account .line { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--rk-faint); }
+.account .say.alarm, .account .line.alarm { color: var(--rk-alarm-text); }
 /* a tab group: its name, its colour, and what can be done with it */
 .pop.grpedit { width: 248px; }
 .grpedit .gform { display: grid; gap: 10px; padding: 6px 6px 8px; }

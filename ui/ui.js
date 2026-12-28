@@ -467,6 +467,14 @@ function drawTools() {
   $("read").hidden = !(t?.readable || t?.reader);
   $("read").classList.toggle("on", !!t?.reader);
   $("read").setAttribute("aria-pressed", String(!!t?.reader));
+  const a = state.account, known = !!a?.user;
+  $("account").hidden = !a;
+  $("face").hidden = !known;
+  $("account").classList.toggle("known", known);
+  // the login has ended, or this PC's bookmarks are another account's: it waits for the user
+  $("account").classList.toggle("asks", !!a && ((a.on && a.live === "out") || a.stopped || !!a.other || a.fail === "clear"));
+  $("account").title = known ? `Robin 계정 · ${a.display || a.user}` : "Robin 계정";
+  if (known) drawFace($("face"), a);
   const p = state.pass;
   $("pass").classList.toggle("on", !!p?.count);
   $("pass").title = p?.count ? `RobinPass · ${p.count}` : "RobinPass (Ctrl+Shift+L)";
@@ -636,6 +644,7 @@ function openPass(e) { const r = $("pass").getBoundingClientRect(); rove.send("r
 $("pass").addEventListener("click", openPass);
 rove.on("rove:pass-open", openPass);
 $("lead").addEventListener("click", (e) => { const r = $("lead").getBoundingClientRect(); rove.send("rove:overlay", { kind: "site", keyed: keyed(e), x: Math.round(r.left), y: Math.round(r.bottom + 10) }); });
+$("account").addEventListener("click", (e) => rove.send("rove:overlay", { kind: "account", keyed: keyed(e) }));
 $("menu").addEventListener("click", (e) => rove.send("rove:overlay", { kind: "menu", keyed: keyed(e) }));
 $("downloads").addEventListener("click", (e) => rove.send("rove:overlay", { kind: "drawer", panel: "downloads", keyed: keyed(e) }));
 $("revive").addEventListener("click", () => rove.send("rove:reload"));

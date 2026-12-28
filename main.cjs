@@ -16,6 +16,7 @@
 //   ROVE_DEBUG_PORT  DevTools' port (tests; not in a packaged Rove)
 //   ROVE_START       first address instead of the last tabs (tests)
 //   ROVE_AS          the name Rove registers under as a browser (tests: their own)
+//   ROVE_ACCOUNT     the account's RobinCloud (tests: one on http://127.0.0.1; none otherwise in a test)
 //   ROVE_PASS_SERVER RobinPass's address (tests: a throwaway one on https://localhost)
 //   ROVE_CLIP_MS     tests only: how soon a copied password leaves the clipboard (30 s otherwise)
 //   ROVE_UPDATE_URL  where an installed Rove looks for latest.json (tests; still signed)
@@ -89,9 +90,18 @@ log(`켜짐: ${mine ? `설치 버전 ${mine.version}` : `설치 버전 아님 ${
 let updates = mine && !TEST ? updater({ mine, log, url: process.env.ROVE_UPDATE_URL || config.updates, key: config.updateKeys, fetch: (u, o) => net.fetch(u, o), tell: () => tell() }) : null;
 // ---- small files ---------------------------------------------------------------
 const file = (name) => join(home, name);
-const { load, save, flush: flushSaves, keepCopies, renewCopies } = files;
+const { load, flush: flushSaves, keepCopies, renewCopies } = files;
+let robin = null; // the Robin 계정 (account.cjs), from "ready" on
+// true: on the disk already (now)
+function save(name, value, now) {
+  const ok = files.save(name, value, now);
+  if (name === "bookmarks.json" || name === "settings.json") robin?.changed();
+  return ok;
+}
 let history = load("history.json", []); // [{ url, title, at }], newest last
-let bookmarks = load("bookmarks.json", []); // [{ url, title, at }]
+// [{ url, title, at }], newest last; v, d: how far the account has it (sync.cjs)
+let bookmarks = load("bookmarks.json", []);
+bookmarks.forEach((b, i) => { b.at ||= i + 1; });
 // host → its page icon (data:, normal windows only) for the history and bookmark lists; a host in neither goes
 let siteIcons = load("icons.json", {});
 function keepIcons(now) { const kept = new Set([...history, ...bookmarks].map((x) => hostOf(x.url))); for (const h of Object.keys(siteIcons)) if (!kept.has(h)) delete siteIcons[h]; save("icons.json", siteIcons, now); }
@@ -258,6 +268,7 @@ function snapshot() {
     block: { ready: !!blocker, on: !!settings.block, site: active && webby(active.url) ? hostOf(active.url) : "", siteOn: !!active && !allowedFor(hostOf(active.url), cur?.private), count: active ? blocked.get(active.view.webContents.id) || 0 : 0 },
     isDefault,
     pass: passState(),
+    account: cur?.private ? null : robin?.state(overlayOn?.kind === "account") || null,
     sleep: !!settings.sleep,
     cookies: { on: !!settings.cookies, later: !!settings.cookies !== COOKIES_AT_START },
     startLast: settings.start !== "home",
@@ -1318,17 +1329,17 @@ function star() {
   const url = active.failed || active.url;
   if (!webby(url)) return;
   const i = bookmarks.findIndex((b) => b.url === url);
-  if (i >= 0) { bookmarks.splice(i, 1); save("bookmarks.json", bookmarks, true); renewCopies("bookmarks.json"); keepIcons(); }
+  if (i >= 0) { robin?.removed([bookmarks[i]]); bookmarks.splice(i, 1); save("bookmarks.json", bookmarks, true); renewCopies("bookmarks.json"); keepIcons(); }
   else { bookmarks.push({ url, title: active.title || url, at: Date.now() }); save("bookmarks.json", bookmarks); }
   tell();
 }
 // Ctrl+Shift+D: every tab of the window kept (Chrome puts them in a folder; there are no folders here),
 // none taken off
 function starAll() {
-  const at = Date.now();
+  let at = Date.now(); // one after another: the account keeps them in this order
   for (const t of tabs) {
     const url = t.failed || t.url;
-    if (webby(url) && !bookmarks.some((b) => b.url === url)) bookmarks.push({ url, title: t.title || url, at });
+    if (webby(url) && !bookmarks.some((b) => b.url === url)) bookmarks.push({ url, title: t.title || url, at: at++ });
   }
   save("bookmarks.json", bookmarks);
   tell();
@@ -1374,6 +1385,7 @@ function freshPass() {
 function showOverlay(what) {
   if (!overlay) { overlayOn = what; return; } // a key pressed the moment a window opens: shown once its page has loaded (overlayView)
   if (what.kind === "pass") freshPass();
+  if (what.kind === "account") robin?.back(true);
   if (what.kind === "drawer" && what.panel === "downloads") checkFiles(); // a file deleted since shows as such
   overlayOn = what;
   clearTimeout(overlay.leaving);
@@ -1729,7 +1741,7 @@ function messages() {
   on("rove:full", () => { fullTab = null; win.setFullScreen(!win.isFullScreen()); });
   handle("rove:history", (q) => historyDays(q).map(withIcon));
   handle("rove:bookmarks", (q) => { const s = String(q || "").trim().toLowerCase(); return bookmarks.filter((b) => !s || (b.url + " " + b.title).toLowerCase().includes(s)).reverse().map(withIcon); });
-  on("rove:bookmark-rename", (url, title) => { const b = bookmarks.find((x) => x.url === url); if (!b || typeof title !== "string") return; b.title = title.trim().slice(0, 300) || b.url; save("bookmarks.json", bookmarks); tell(); });
+  on("rove:bookmark-rename", (url, title) => { const b = bookmarks.find((x) => x.url === url); if (!b || typeof title !== "string") return; b.title = title.trim().slice(0, 300) || b.url; b.d = 1; save("bookmarks.json", bookmarks); tell(); });
   handle("rove:closed", () => closed.filter((u) => !u.urls).slice(-10).reverse().map((u) => u.url));
   handle("rove:import-from", () => importSources().map(({ list, ...x }) => x));
   handle("rove:import", (id) => importFrom(String(id)));
@@ -1758,7 +1770,7 @@ function messages() {
   const setEngine = (key, k) => {
     if (k) settings[key] = k; else delete settings[key];
     save("settings.json", settings);
-    everywhere(() => { for (const t of tabs) if (t.view.webContents.getURL() === HOME_PAGE) t.view.webContents.reload(); }); // its field says the engine
+    homesAgain();
     everywhere(tell);
   };
   on("rove:engine", (key, k) => { if ((key === "engine" && Object.hasOwn(ENGINES, k)) || (key === "privateEngine" && (k === "" || Object.hasOwn(ENGINES, k)))) setEngine(key, k); });
@@ -1773,7 +1785,7 @@ function messages() {
   const keepOnly = (left) => { history = left; save("history.json", history, true); saveTabs(true); keepIcons(true); renewCopies("history.json", "tabs.json", "icons.json"); };
   on("rove:forget", (url) => keepOnly(history.filter((h) => h.url !== url)));
   on("rove:forget-all", () => keepOnly([]));
-  on("rove:unstar", (url) => { bookmarks = bookmarks.filter((b) => b.url !== url); save("bookmarks.json", bookmarks, true); renewCopies("bookmarks.json"); keepIcons(); tell(); });
+  on("rove:unstar", (url) => { robin?.removed(bookmarks.filter((b) => b.url === url)); bookmarks = bookmarks.filter((b) => b.url !== url); save("bookmarks.json", bookmarks, true); renewCopies("bookmarks.json"); keepIcons(); tell(); });
   // a file gone since: no open, the list shows it as deleted
   const withFile = (id, then) => { const d = downloads.find((x) => x.id === id); if (d?.state !== "completed") return;
     there(d.path).then((ok) => { if (ok) then(d.path); else { filesGone.add(d.id); tell(); } }); };
@@ -1824,6 +1836,17 @@ function messages() {
   on("rove:site-set", (origin, key, value) => setSite(String(origin), String(key), String(value)));
   handle("rove:site-clear", () => clearSite());
   on("rove:default", () => { hideOverlay(); makeDefault().then(checkDefault); });
+  on("rove:account", (what, arg) => {
+    if (!robin || cur?.private) return;
+    const at = { signin: "/account", join: "/account/join", manage: "/account" }[what];
+    if (at) { if (what !== "manage") robin.want(); hideOverlay(); newTab(ACCOUNT + at); }
+    else if (what === "connect") robin.connect(arg === "replace" ? "replace" : "join");
+    else if (what === "off") robin.off();
+    else if (what === "leave") robin.leave(arg !== false);
+    else if (what === "again") robin.back(true);
+    else if (what === "clear" && robin.state().fail === "clear") robin.clear();
+  });
+  handle("rove:face", () => (cur?.private ? "" : robin?.photo() || ""));
   handle("rove:pass-login", async (email, password, second) => { const r = await pass.login(String(email || ""), String(password || ""), second || null); tell(); return r; });
   handle("rove:pass-unlock", async (password) => { const r = await pass.unlock(String(password || "")); tell(); return r; });
   handle("rove:pass-items", (q) => passItems(q));
@@ -1927,8 +1950,9 @@ function importFrom(id) {
   if (!src) return { error: "찾지 못했어요" };
   const have = new Set(bookmarks.map((b) => b.url));
   let added = 0;
-  const at = Date.now() - src.list.length;
-  for (const b of src.list) if (!have.has(b.url)) { have.add(b.url); bookmarks.unshift({ ...b, at: at + added }); added++; }
+  // under what is here, the first of theirs on top; at says the same order
+  const under = Math.min(Date.now(), ...bookmarks.map((b) => b.at));
+  for (const b of src.list) if (!have.has(b.url)) { have.add(b.url); added++; bookmarks.unshift({ ...b, at: Math.max(1, under - added) }); }
   save("bookmarks.json", bookmarks);
   log(`즐겨찾기 가져옴: ${src.name} ${added}개`);
   tell();
@@ -2151,6 +2175,43 @@ function topSites() {
   return Object.values(n).sort((a, b) => b.count - a.count).slice(0, 8).map(({ url, host }) => ({ url, host, icon: siteIcons[host] || null }));
 }
 
+// ---- the Robin 계정 (account.cjs) ----------------------------------------------------------
+const ACCOUNT = process.env.ROVE_ACCOUNT || (TEST ? "" : config.account);
+const yes = (v) => typeof v === "boolean";
+// the settings that go along with the account, and what each may be. What is this PC's own (where files go,
+// what is blocked, a site's permissions, the tabs it starts with) is not among them
+const SHARED = { engine: (v) => v === null || Object.hasOwn(ENGINES, v), suggestOff: (v) => Array.isArray(v) && v.every((k) => ["history", "bookmark", "tab"].includes(k)),
+  vertical: yes, narrow: yes, hideFolded: yes, spell: yes };
+function accountStart(ses) {
+  if (!ACCOUNT) return;
+  robin = require("./account.cjs").account({ origin: ACCOUNT, ses, files, lost: files.lost, log, tell: () => everywhere(tell),
+    bookmarks: {
+      get: () => bookmarks,
+      set(list, deleted) {
+        bookmarks = list;
+        const ok = files.save("bookmarks.json", bookmarks, true);
+        const clean = !deleted || renewCopies("bookmarks.json");
+        if (deleted) keepIcons();
+        everywhere(tell);
+        return ok && clean;
+      },
+    },
+    settings: { get: () => Object.fromEntries(Object.keys(SHARED).map((k) => [k, settings[k] ?? null])), set: takeSettings },
+    // signed in from the panel's 로그인: it goes on there
+    signedIn: () => setImmediate(() => { if (!cur?.private && !overlayOn) showOverlay({ kind: "account" }); }),
+  });
+}
+// a new tab's field says the engine
+const homesAgain = () => everywhere(() => { for (const t of tabs) if (t.view.webContents.getURL() === HOME_PAGE) t.view.webContents.reload(); });
+function takeSettings(got) {
+  const has = (...keys) => keys.some((k) => k in got && SHARED[k](got[k]));
+  for (const [k, v] of Object.entries(got)) if (SHARED[k](v)) { if (v === null) delete settings[k]; else settings[k] = v; }
+  if (has("vertical", "narrow", "hideFolded")) everywhere(() => { if (["peek", "suggest"].includes(overlayOn?.kind)) hideOverlay(); titleBar(); layout(); });
+  if (has("engine")) homesAgain();
+  if (has("spell")) spellAll();
+  return files.save("settings.json", settings, true);
+}
+
 // ---- RobinPass (vault.cjs) ----------------------------------------------------------------
 // The vault is opened in this process only. Our screens get names and user
 // names; a password goes from here into the page (an isolated world: the
@@ -2186,7 +2247,7 @@ function passState() {
   if (!pass) return null;
   const s = pass.status();
   const url = active?.view.webContents.getURL() || "";
-  return { state: s.state, email: s.email, server: s.server.replace(/^https?:\/\//, ""), count: s.state === "open" && webby(url) ? pass.forPage(url).length : 0, synced: s.state === "open" ? pass.syncedAt() : 0 };
+  return { state: s.state, email: s.email || (cur?.private ? "" : robin?.state().user) || "", server: s.server.replace(/^https?:\/\//, ""), count: s.state === "open" && webby(url) ? pass.forPage(url).length : 0, synced: s.state === "open" ? pass.syncedAt() : 0 };
 }
 const plainItem = (i, url) => ({ id: i.id, name: i.name, username: i.username, here: !!url && i.uris.some((u) => matches(u.uri, u.match, url)), totp: !!i.totp, host: (() => { try { return new URL(/^[a-z]+:/i.test(i.uris[0]?.uri) ? i.uris[0].uri : "https://" + i.uris[0]?.uri).hostname; } catch { return ""; } })() });
 function passItems(q) {
@@ -2999,11 +3060,12 @@ function spelling(ses) {
   } catch (e) { log(`맞춤법 검사 언어 못 정함: ${e.message}`); }
   ses.setSpellCheckerEnabled(settings.spell);
 }
+const spellAll = () => { for (const ses of [rove(), privateSes]) ses?.setSpellCheckerEnabled(settings.spell); };
 // on or off for every window at once, as Brave's settings › languages › spell check (here: right click in a box)
 function setSpell(on) {
   settings.spell = on;
   save("settings.json", settings);
-  for (const ses of [rove(), privateSes]) ses?.setSpellCheckerEnabled(on);
+  spellAll();
   log(`맞춤법 검사 ${on ? "켬" : "끔"}`);
 }
 
@@ -3047,6 +3109,7 @@ app.whenReady().then(async () => {
   sharing(ses);
   blocking(ses);
   passStart();
+  accountStart(ses);
   downloadsTo(ses);
   spelling(ses);
   // a broken extension part must not keep the windows from coming (Rove without extensions)
@@ -3075,7 +3138,7 @@ app.whenReady().then(async () => {
     if (!last && (!TEST || process.env.ROVE_WELCOME)) welcome();
   }
   bootDone();
-  setTimeout(keepCopies, 3000).unref?.(); // once the start's own work is over
+  setTimeout(() => { keepCopies(); robin?.watch(); }, 3000).unref?.(); // once the start's own work is over
 
   setInterval(sleepIdle, Math.min(60e3, SLEEP_AFTER / 2)).unref?.();
   setInterval(passIdle, 60e3).unref?.();
@@ -3287,7 +3350,7 @@ function createWindow({ priv = false, restore = null, urls = [], tab = null, at 
   bw.on("enter-full-screen", here(() => { layout(); tell(); }));
   bw.on("leave-full-screen", here(() => { fullTab = null; layout(); tell(); }));
   bw.on("blur", here(() => { if (overlayOn?.kind === "suggest") hideOverlay(); }));
-  bw.on("focus", here(() => { if (!priv) lastNormal = w; checkDefault(); win.webContents.send("rove:window-focus"); })); // (checkDefault: back from Windows' settings)
+  bw.on("focus", here(() => { if (!priv) { lastNormal = w; robin?.back(); } checkDefault(); win.webContents.send("rove:window-focus"); })); // (checkDefault: back from Windows' settings)
   bw.on("close", here((e) => {
     if (!quitting && priv && tabs.length > 1 && !w.sure && askClose) {
       e.preventDefault();
@@ -3473,7 +3536,7 @@ function testHooks() {
     windows, use, get cur() { return cur; }, createWindow, takeTab, putTab, moveToWindow, tear, inStrip, get privGrants() { return privGrants; }, get privateSes() { return privateSes; }, record,
     keys, keyAction, newTab, go, toUrl, select, closeTab, showOverlay, hideOverlay, snapshot, shot, star, setFind, get history() { return history; }, get bookmarks() { return bookmarks; }, get downloads() { return downloads; },
     get asks() { return asks; }, answer, askExtension, get grants() { return grants; }, get settings() { return settings; }, setBlock, get blocker() { return blocker; }, blocked,
-    makeDefault, checkDefault, defaults, AS, opened, get pass() { return pass; }, clipboard, passFill, passPeek, passSave, passCopy, passItems, passCodes, passQuick, passIdle,
+    makeDefault, checkDefault, defaults, AS, opened, get pass() { return pass; }, get robin() { return robin; }, clipboard, passFill, passPeek, passSave, passCopy, passItems, passCodes, passQuick, passIdle,
     get share() { return share; }, get chosen() { return chosen; }, shareAnswer, dropShare, mute, moveTab, tabItems, get closed() { return closed; }, siteInfo, setSite, clearSite, session: rove,
     setUpdater: (make) => { updates = make(() => tell()); tell(); }, // a fake update.cjs updater: no install, no network
     sleepTab, wake, sleepIdle, canSleep, get lastMenu() { return lastMenu; }, pip, importSources, importFrom, places, zoom,

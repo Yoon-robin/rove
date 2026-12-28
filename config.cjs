@@ -14,6 +14,8 @@ module.exports = {
   engine: "google",
   // RobinPass, the key button in the address bar: a Vaultwarden (Bitwarden) server
   pass: "https://pass.yoonrobin.xyz",
+  // the account in the toolbar (account.cjs): a RobinCloud with /api/rove ("": no account)
+  account: "https://cloud.yoonrobin.xyz",
   // where an installed Rove looks for a new version: latest.json and the zip it names
   updates: "https://github.com/Yoon-robin/rove/releases/latest/download/",
   // the release keys (Ed25519, SPKI DER in base64): latest.json is taken when one of them

@@ -35,6 +35,7 @@ const log = (text) => {
 const withAddress = (v) => v.every((x) => typeof x?.url === "string"), addresses = (w) => Array.isArray(w?.urls) && w.urls.every((u) => typeof u === "string");
 const files = require("./files.cjs").files({ home, log, copied: {
   "history.json": withAddress, "bookmarks.json": withAddress, "settings.json": () => true,
+  "account.json": (v) => typeof v.who?.id === "string" && Array.isArray(v.gone) && !!v.kept, // account.cjs
   "tabs.json": (v) => (Array.isArray(v.windows) ? v.windows.every(addresses) : addresses(v)), // one window's: before 0.9
 } });
 // allow: hosts ads are not stopped on; sleep: tabs not looked at for SLEEP_AFTER

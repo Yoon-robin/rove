@@ -10,6 +10,7 @@ A browser by Robin. Windows용 데스크톱 브라우저예요(Electron 45, Chro
 - 읽기 모드(Readability), 화면 속 화면, 맞춤법 검사, 사이트별 확대 기억
 - 사이트마다 "창을 내려도 계속": 창을 내리거나 다른 탭을 앞에 둬도 그 사이트의 쪽(쪽이 연 창도)은 보이고 포커스가 있는 채로, 타이머도 그대로 (온라인 강의의 수강 시간)
 - 다른 브라우저(Chrome·Edge·Brave·Vivaldi·Opera·Firefox·Zen·LibreWolf)에서 즐겨찾기 가져오기
+- Robin 계정: 웹에서 로그인하면 Rove도 같은 계정. 켜면 즐겨찾기와 설정이 기기끼리 같아짐, 로그아웃할 때 이 PC에 남길지 고름
 - RobinPass: Vaultwarden(Bitwarden 호환) 서버의 비밀번호를 채우기·저장하기, 인증 코드(TOTP) 목록
 - Chrome 확장 프로그램: Chrome 웹 스토어에서 바로 추가, 도구 줄의 확장 단추와 팝업, 확장 메뉴 항목, 옵션·지우기(서랍의 확장 칸), 저절로 업데이트. 보통 창만(비공개 창에는 없음)
 - 기본 브라우저 등록, 서명을 확인하는 자동 업데이트
@@ -41,6 +42,7 @@ npm run build          # out/Rove-win32-x64/Rove.exe (약 360MB)
 | `main.cjs` | 창, 탭(WebContentsView), 단축키, 방문 기록·즐겨찾기·내려받기, 권한과 묻기 띠, 위험한 파일, 오류 페이지 |
 | `config.cjs` | 시작 페이지, 검색, RobinPass 서버, 업데이트 주소와 릴리스 공개 키 — 내 Rove를 만들 때 바꾸는 곳 |
 | `files.cjs` | Rove가 쓰는 작은 파일(기록·즐겨찾기·설정·탭): 디스크에 다 쓴 뒤에 이름을 바꾸고, 못 읽으면 `.broken`으로 치워 두고 지난번 사본 `.bak`으로 되살림. 기록을 지우면 사본도 지움 |
+| `account.cjs`·`sync.cjs` | Robin 계정: RobinCloud에 누구로 로그인했는지 묻고(이 브라우저의 쿠키로, 따로 로그인 없음), 사용자가 켜면 즐겨찾기와 설정 몇 가지를 계정과 맞춤. `sync.cjs`는 셈만(무엇을 보내고 무엇을 받을지), `account.cjs`가 보내고 저장함. 서버 주소는 `config.cjs`의 `account`, 비우면 단추가 안 보임 |
 | `update.cjs` | 설치 버전 업데이트: `latest.json`의 서명(Ed25519)과 zip의 sha256을 맞춰 본 뒤 옆 폴더에 풀고 `current`를 옮김 |
 | `blocker.cjs` | 광고·추적 막기: `lists.bin`을 읽어 `persist:rove`의 요청을 맞춰 봄 |
 | `vault.cjs` | RobinPass 금고: 로그인(2단계)·잠금 해제·동기화·저장, 키 만들기와 풀기, 사이트 맞추기, TOTP. 메인 프로세스에서만. 릴리스 때 `tldts`·`hash-wasm`과 함께 한 파일로 묶어요 |
@@ -60,6 +62,7 @@ npm run build          # out/Rove-win32-x64/Rove.exe (약 360MB)
 | `test/setup-flow.mjs` | 설치 창 전체(받기·확인·지우기)를 만들어 낸 릴리스로 임시 폴더에서 시험 |
 | `tools/bench.mjs` | 켜는 시간·메모리·손맛 재기(다른 버전·Brave와 번갈아) |
 | `tools/look.mjs` | 모든 화면을 상태마다 그림으로 찍기(디자인을 바꾼 뒤 봄) |
+| `test/cloud.cjs` | 계정 시험(`account`·`account-sync`)이 쓰는 RobinCloud: 옆 폴더의 `server/cloud.mjs`를 만들어 낸 회원으로 켬, 없으면 그 시험은 건너뜀 |
 | `test/pass-account.cjs` | 시험용 Vaultwarden(https://localhost)에 임시 계정과 항목 둘 만들기(`codes`면 인증 코드 시험용 셋 더) |
 
 - 페이지는 `persist:rove` 세션, 샌드박스. preload는 두 확장 라이브러리의 것뿐이에요(확장의 쪽과 콘텐츠 스크립트에 chrome.* API, chromewebstore.google.com에만 설치 API). `rove://`는 기본 세션에만 있어서 페이지에서는 못 열어요.

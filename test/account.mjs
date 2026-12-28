@@ -4,7 +4,7 @@
 // window has none of it. The rules of telling and taking are account-sync.mjs's. No network. Prints ok or FAIL.
 import { createRequire } from "node:module";
 import { rmSync } from "node:fs";
-const c = await createRequire(import.meta.url)("./cloud.cjs").cloud();
+const c = await createRequire(import.meta.url)("./cloud.cjs").cloud({ names: true });
 c?.server.unref();
 process.on("exit", () => { if (c) try { c.server.closeAllConnections(); rmSync(c.dir, { recursive: true, force: true }); } catch { /* the system's temp */ } });
 export const env = c ? { ROVE_ACCOUNT: c.origin, OTHER: c.other } : {};
@@ -80,8 +80,8 @@ export default !c ? [{ js: `return "ok    RobinCloud's server is not on this PC:
     return CHECK("another account signs in: nothing goes to it till it is chosen", /ann@yoonrobin\\.xyz 것이에요/.test(box) && /합치기/.test(box) && R.robin.meta.who.user === "ann@yoonrobin.xyz", box);` },
   // our other service alone knows this browser: as with Mail, where most sign in
   { js: `R.hideOverlay(); await R.robin.leave(false); await sleep(900); const out = R.robin.state().live; const status = await SIGN("ann", process.env.OTHER);
-    const user = await UNTIL(() => R.robin.state().user), jar = (await R.session().cookies.get({ url: AT })).map((c) => c.name).sort();
-    await R.robin.leave(false); await sleep(900); await R.robin.look(); const after = R.robin.state();
+    const user = await UNTIL(() => R.robin.state().user), jar = (await R.session().cookies.get({})).filter((c) => /_session$/.test(c.name)).map((c) => c.name + "@" + c.domain).sort();
+    await R.robin.leave(false); const rest = (await R.session().cookies.get({})).filter((c) => /_session$/.test(c.name)).length; await sleep(900); await R.robin.look(); const after = R.robin.state();
     const page = await R.active.view.webContents.executeJavaScript("fetch('/api/sso/note', { method: 'POST' }).then((r) => r.status)");
-    return CHECK("signed in at another of our services only: signed in here too, and signed out stays so", out === "out" && status === 200 && user === "ann@yoonrobin.xyz" && jar.includes("cloud_session") && after.live === "out" && !after.user, { out, status, user, jar, after: after.live, page });` },
+    return CHECK("signed in at another of our services only: signed in here too, and signed out stays so", out === "out" && status === 200 && user === "ann@yoonrobin.xyz" && jar.join() === "ai_session@ai.rove.localhost,cloud_session@cloud.rove.localhost" && !rest && after.live === "out" && !after.user, { out, status, user, jar, rest, after: after.live, page });` },
 ];

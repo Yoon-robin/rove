@@ -53,7 +53,7 @@ function account({ origin, ses, files, lost, bookmarks, settings, tell, signedIn
 
   const home = new URL(origin).hostname, ours = /^[\d.]+$/.test(home) ? home : home.split(".").slice(1).join(".");
   const isLogin = (c) => LOGIN.test(c.name) && `.${c.domain?.replace(/^\./, "")}`.endsWith(`.${ours}`);
-  const logins = async () => (await ses.cookies.get({ domain: ours })).filter(isLogin);
+  const logins = async () => (await ses.cookies.get({})).filter(isLogin); // ({ domain } leaves out those of one name under it)
 
   // signed in at another of our services only (Mail, first of all): that one gives a note, good once, that lets the
   // member in at RobinCloud, as it does for their pages (yoonrobin.xyz assets/sso.js). True: let in.

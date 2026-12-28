@@ -13,6 +13,9 @@ const { FiltersEngine } = require("@ghostery/adblocker");
 (async () => {
   const out = process.argv[2] || join(__dirname, "..", "lists.bin");
   const engine = await FiltersEngine.fromPrebuiltAdsAndTracking(fetch);
+  // Rove matches requests and puts nothing into a page (blocker.cjs): the rules that hide things in
+  // pages, over a quarter of the file, would only lie in memory
+  engine.cosmetics = FiltersEngine.empty(engine.config).cosmetics;
   const bytes = engine.serialize();
   writeFileSync(out, bytes);
   console.log(`lists.bin ${(bytes.length / 1e6).toFixed(1)} MB`);

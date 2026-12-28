@@ -599,18 +599,22 @@ rove.on("rove:state", (s) => { state = s; drawTabs(); drawTools(); });
 // more by itself does it in the middle of a tab opening. The overlay (overlay.js) is in this process: it
 // calls stir() and drew() too. (gc: main.cjs ourPage(); rs/ has none)
 const ENOUGH = 40, STILL = 2000;
-let drawn = 0, sweep = 0;
-let stirred = 0; // the last key or pointer, or change of the strip
+// The first comes soon after the start, whatever was drawn: the engine lets the room grow to a multiple of
+// what the last clearing left, and before any it lets it grow far (36 tabs opened and closed: 93 MB instead
+// of 57) and then stops the page longer
+let drawn = ENOUGH, sweep = 0;
+let stirred = 0; // the last key or pointer, or change of the strip or of the window's size
 function stir() { stirred = performance.now(); }
-for (const kind of ["keydown", "pointerdown", "pointermove", "wheel"]) addEventListener(kind, stir, { capture: true, passive: true });
+for (const kind of ["keydown", "pointerdown", "pointermove", "wheel", "resize"]) addEventListener(kind, stir, { capture: true, passive: true });
 // much: a tab come, gone or chosen, a drawer drawn; without it, a title or an address
 function drew(much) { drawn += much ? 4 : 1; if (drawn >= ENOUGH && !sweep && globalThis.gc) sweepWhenStill(); }
 function sweepWhenStill() {
+  // (the timeout: in a window that was resized once, no idle callback comes while nothing moves)
   sweep = setTimeout(() => requestIdleCallback(() => {
     if (performance.now() - stirred < STILL) { sweepWhenStill(); return; }
     sweep = drawn = 0;
     gc({ type: "major", execution: "async", flavor: "last-resort" }); // (the plain kind keeps the emptied room)
-  }), STILL);
+  }, { timeout: 1000 }), STILL);
 }
 rove.ask("rove:state").then((s) => { if (s) { state = s; drawTabs(); drawTools(); if (!document.activeElement.matches("input")) rove.send("rove:ready"); } })
   // the view over the pages (menus, suggestions), once this one is drawn: opened from here it shares this process

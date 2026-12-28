@@ -13,6 +13,7 @@ const crypto = require("node:crypto");
 const { readFileSync } = require("node:fs");
 const { getDomain, getHostname } = require("tldts");
 const { putNow, gone } = require("./files.cjs");
+const { keyOf } = require("./sealed.cjs");
 
 // ---- crypto (Bitwarden's formats) --------------------------------------------------------
 const hmac = (key, data) => crypto.createHmac("sha256", key).update(data).digest();
@@ -145,9 +146,10 @@ function matches(uri, match, page) {
 
 // ---- the vault ------------------------------------------------------------------------------------
 // fetch: the network (Electron's, for Rove); file: pass.json; protect: { seal(str) -> str, open(str) -> str } (Windows' safeStorage)
-function vault({ fetch, file, protect, server: fixed, log = () => {} }) {
+// synced(): the vault came down, and its key is known to be the newest (keyFor)
+function vault({ fetch, file, protect, server: fixed, log = () => {}, synced = () => {} }) {
   let saved = (() => { try { return JSON.parse(readFileSync(file, "utf8")); } catch { return null; } })();
-  let live = null; // { key, orgs: { id: key }, items: [...], access, accessUntil, syncedAt }
+  let live = null; // { key, from, now, orgs: { id: key }, items: [...], access, accessUntil, syncedAt }; from, now: the kept key it was opened with, and the server's
   const keep = () => {
     try { putNow(file, JSON.stringify(saved, null, 1)); } catch (e) {
       log(`pass.json 저장 못 함: ${e.code}`);
@@ -209,7 +211,8 @@ function vault({ fetch, file, protect, server: fixed, log = () => {} }) {
     if (live?.access && Date.now() < live.accessUntil - 60e3) return live.access;
     const refresh = saved?.refresh && protect.open(saved.refresh);
     if (!refresh) throw Object.assign(new Error("다시 로그인해야 해요"), { relogin: true });
-    const r = await call("/identity/connect/token", { method: "POST", form: { grant_type: "refresh_token", client_id: "desktop", refresh_token: refresh } });
+    const mine = live, r = await call("/identity/connect/token", { method: "POST", form: { grant_type: "refresh_token", client_id: "desktop", refresh_token: refresh } });
+    same(mine);
     if (!r.ok) throw Object.assign(new Error(why(r.data) || `token ${r.status}`), { relogin: r.status === 400 || r.status === 401 });
     took(r.data);
     return live.access;
@@ -220,11 +223,17 @@ function vault({ fetch, file, protect, server: fixed, log = () => {} }) {
     if (d.refresh_token) { saved.refresh = protect.seal(d.refresh_token); keep(); }
   }
 
+  // locked, or signed in anew, while the server was asked: the answer is not this vault's
+  function same(was) { if (!live || live !== was) throw new Error("그사이 금고가 잠겼어요"); }
   async function sync() {
-    const r = await call("/api/sync?excludeDomains=true", { token: await token() });
+    const mine = live, access = await token();
+    same(mine);
+    const r = await call("/api/sync?excludeDomains=true", { token: access });
+    same(mine);
     if (!r.ok) throw new Error(why(r.data) || `sync ${r.status}`);
     const p = r.data.profile || {};
     // the keys may have been changed elsewhere (a new master password): those come with the next unlock
+    live.now = p.key || saved.key;
     if (p.key && p.key !== saved.key) { saved.key = p.key; saved.privateKey = p.privateKey || saved.privateKey; keep(); }
     if (p.privateKey && live.key.private == null) live.key.private = crypto.createPrivateKey({ key: decrypt(p.privateKey, live.key), format: "der", type: "pkcs8" });
     for (const o of p.organizations || []) if (!live.orgs[o.id] && o.key) { try { live.orgs[o.id] = split(decrypt(o.key, live.key)); } catch { /* not ours to open */ } }
@@ -232,6 +241,7 @@ function vault({ fetch, file, protect, server: fixed, log = () => {} }) {
     live.items = (r.data.ciphers || []).map(openItem).filter(Boolean);
     live.syncedAt = Date.now();
     log(`RobinPass: 금고 ${live.items.length}개`);
+    synced();
     return live.items.length;
   }
 
@@ -267,7 +277,7 @@ function vault({ fetch, file, protect, server: fixed, log = () => {} }) {
         saved.key = d.key;
         saved.privateKey = d.privateKey || null;
         if (d.twoFactorToken) saved.remember = protect.seal(d.twoFactorToken);
-        live = { ...openKeys(d.key, stretch(mk), d.privateKey, []), items: [] };
+        live = { ...openKeys(d.key, stretch(mk), d.privateKey, []), from: d.key, items: [] };
         took(d);
         keep();
         await sync();
@@ -283,7 +293,7 @@ function vault({ fetch, file, protect, server: fixed, log = () => {} }) {
       if (!saved?.key) return { error: "먼저 로그인해 주세요" };
       try {
         const mk = await masterKey(password, saved.email, saved.kdf);
-        live = { ...openKeys(saved.key, stretch(mk), saved.privateKey, []), items: [] };
+        live = { ...openKeys(saved.key, stretch(mk), saved.privateKey, []), from: saved.key, items: [] };
       } catch (e) { live = null; return { error: e.message === "kdf" ? "RobinPass 서버가 보낸 암호화 설정이 너무 약해요" : "마스터 비밀번호가 맞지 않아요" }; }
       try { await sync(); } catch (e) {
         if (e.relogin) { live = null; return { error: "다시 로그인해야 해요", relogin: true }; }
@@ -298,6 +308,9 @@ function vault({ fetch, file, protect, server: fixed, log = () => {} }) {
       if (!saved?.key || !password) return false;
       try { openKeys(saved.key, stretch(await masterKey(password, saved.email, saved.kdf)), null, []); return true; } catch { return false; }
     },
+    // a key of its own for what else the account's Roves seal (sealed.cjs); null while locked, and when the vault's own
+    // key may have been changed elsewhere since: one made of the old would fit nobody else's
+    keyFor: (use, account) => (live?.now && live.now === live.from ? keyOf(Buffer.concat([live.key.enc, live.key.mac]), use, account) : null),
     lock() { if (live) { live = null; log("RobinPass: 잠금"); } },
     logout() { live = null; saved = null; keep(); },
     sync: () => (live ? sync() : Promise.resolve(0)),

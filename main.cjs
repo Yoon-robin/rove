@@ -323,6 +323,7 @@ function saveTabs(now) {
   if (!normal.length) return;
   const list = normal.map(windowKept).filter((x) => x.urls.length);
   save("tabs.json", { windows: list }, now);
+  robin?.tabs.changed();
 }
 // a window as tabs.json keeps it (and as Ctrl+Shift+T brings a closed one back)
 function windowKept(w) {
@@ -1850,10 +1851,14 @@ function messages() {
     if (at) { if (what !== "manage") robin.want(); hideOverlay(); newTab(ACCOUNT + at); }
     else if (what === "connect") robin.connect(arg === "replace" ? "replace" : "join");
     else if (what === "off") robin.off();
+    else if (what === "tabs") robin.tabs[arg ? "on" : "off"]();
+    else if (what === "tabs-start") robin.tabs.start();
+    else if (what === "vault") openVault();
     else if (what === "leave") robin.leave(arg !== false);
     else if (what === "again") robin.back(true);
     else if (what === "clear" && robin.state().fail === "clear") robin.clear();
   });
+  handle("rove:others", async () => (cur?.private || !robin ? [] : (await robin.tabs.look()).map((o) => ({ ...o, tabs: o.tabs.map(withIcon) }))));
   handle("rove:face", () => (cur?.private ? "" : robin?.photo() || ""));
   handle("rove:pass-login", async (email, password, second) => { const r = await pass.login(String(email || ""), String(password || ""), second || null); tell(); return r; });
   handle("rove:pass-unlock", async (password) => { const r = await pass.unlock(String(password || "")); tell(); return r; });
@@ -1865,7 +1870,7 @@ function messages() {
   handle("rove:pass-save", (name) => passSave(String(name || "")));
   handle("rove:pass-sync", async () => { let count; try { count = await pass.sync(); } catch (e) { return { error: e.message }; } tell(); return { ok: true, count }; });
   on("rove:pass-lock", () => { pass.lock(); peeked = null; tell(); });
-  on("rove:pass-logout", () => { pass.logout(); peeked = null; tell(); });
+  on("rove:pass-logout", () => { pass.logout(); peeked = null; robin?.tabs.forget(); tell(); });
   on("rove:relaunch", async () => {
     if (!updates?.state().ready || relaunching) return;
     const n = going();
@@ -2184,6 +2189,11 @@ function topSites() {
 }
 
 // ---- the Robin 계정 (account.cjs) ----------------------------------------------------------
+// small secrets on this PC: sealed for the Windows user (null: not possible here)
+const protect = {
+  seal: (s) => (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(s).toString("base64") : null),
+  open: (s) => { try { return s ? safeStorage.decryptString(Buffer.from(s, "base64")) : null; } catch { return null; } },
+};
 const ACCOUNT = process.env.ROVE_ACCOUNT || (TEST ? "" : config.account);
 const yes = (v) => typeof v === "boolean";
 // the settings that go along with the account, and what each may be. What is this PC's own (where files go,
@@ -2204,10 +2214,27 @@ function accountStart(ses) {
         return ok && clean;
       },
     },
+    tabs: {
+      vaultKey: (use, account) => pass?.keyFor(use, account) || null, protect, name: require("node:os").hostname(),
+      list() {
+        const normal = windows.filter((w) => !w.private && !w.gone);
+        return normal.length ? normal.flatMap((w) => w.tabs.map((t) => ({ url: t.failed || t.url, title: t.title }))) : null;
+      },
+    },
     settings: { get: () => Object.fromEntries(Object.keys(SHARED).map((k) => [k, settings[k] ?? null])), set: takeSettings },
     // signed in from the panel's 로그인: it goes on there
     signedIn: () => setImmediate(() => { if (!cur?.private && !overlayOn) showOverlay({ kind: "account" }); }),
   });
+}
+// the vault's box, for the key of the open tabs. Open already and still without it: its own key was changed elsewhere,
+// and the new one comes with the password
+async function openVault() {
+  if (pass.status().state === "open" && robin.state().tabs.need === "vault") {
+    await pass.sync().catch((e) => log(`RobinPass: 다시 받기 못 함: ${e.message}`));
+    if (robin.state().tabs.need !== "vault") return;
+    pass.lock();
+  }
+  showOverlay({ kind: "pass" });
 }
 // a new tab's field says the engine
 const homesAgain = () => everywhere(() => { for (const t of tabs) if (t.view.webContents.getURL() === HOME_PAGE) t.view.webContents.reload(); });
@@ -2232,11 +2259,7 @@ function passStart() {
   const ses = session.fromPartition("rove-pass"); // in memory, ours alone
   cleanAgent(ses);
   if (TEST && /^https:\/\/localhost:/.test(PASS)) ses.setCertificateVerifyProc((req, done) => done(req.hostname === "localhost" ? 0 : -3));
-  const protect = {
-    seal: (s) => (safeStorage.isEncryptionAvailable() ? safeStorage.encryptString(s).toString("base64") : null),
-    open: (s) => { try { return s ? safeStorage.decryptString(Buffer.from(s, "base64")) : null; } catch { return null; } },
-  };
-  pass = require("./vault.cjs").vault({ fetch: (u, o) => ses.fetch(u, o), file: file("pass.json"), protect, server: PASS, log });
+  pass = require("./vault.cjs").vault({ fetch: (u, o) => ses.fetch(u, o), file: file("pass.json"), protect, server: PASS, log, synced: () => robin?.tabs.vaultOpened() });
   // locked with the screen
   for (const e of ["lock-screen", "suspend"]) powerMonitor.on(e, () => { pass.lock(); peeked = null; tell(); });
 }

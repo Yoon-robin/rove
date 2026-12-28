@@ -190,7 +190,7 @@ rove.on("rove:overlay", (what, moving) => {
   if (what?.kind === "account" && was !== "account") leavingAccount = false;
   if (what?.kind !== "pass") stopTick();
   if (what?.kind === "site" && was !== "site") { siteSure = false; siteMsg = null; siteKey = ""; }
-  if (what?.kind === "tabs" && was !== "tabs") { tq = ""; tsel = 0; }
+  if (what?.kind === "tabs" && was !== "tabs") { tq = ""; tsel = 0; others = []; }
   if (what?.kind === "drawer" && was !== "drawer") { importing = null; importMsg = null; renaming = null; }
   if (what && what.kind !== was && !(MENUS.includes(was) && MENUS.includes(what.kind))) hand = !what.keyed; // from box to box: how it was pressed there
   if (what?.importing) importing = true; // the first run's 가져오기: straight to the browsers list
@@ -317,6 +317,8 @@ function drawSplitDrop() {
 let tq = ""; // what is typed
 let tsel = 0; // the chosen row
 let closed = []; // the tabs closed lately
+let others = []; // those open in the account's other Roves: [{ name, at, tabs }]
+const since = (at) => { const m = Math.floor((Date.now() - at) / 60e3); return m < 1 ? "방금" : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.floor(m / 60)}시간 전` : day(at); };
 // typing and the arrows draw at once, from what is known: Enter right after them opens what they chose
 async function drawTabs(ask = true) {
   if (ask) {
@@ -324,24 +326,36 @@ async function drawTabs(ask = true) {
     const now = (await rove.ask("rove:closed")) || [];
     if (open !== mine) return;
     closed = now;
+    // the others' come when they come, at the end: no row moves for them
+    rove.ask("rove:others").then((got) => {
+      if (open !== mine || JSON.stringify(got || []) === JSON.stringify(others)) return;
+      others = got || [];
+      drawTabs(false);
+    });
   }
   const q = tq.trim().toLowerCase();
   const hit = (title, url) => !q || `${title} ${url}`.toLowerCase().includes(q);
   const live = state.tabs.filter((t) => hit(t.title, t.url));
   const gone = closed.filter((u) => hit("", u));
   const rows = [...live.map((t) => ({ kind: "tab", t })), ...gone.map((u) => ({ kind: "closed", u }))];
+  const far = others.map((o) => ({ ...o, tabs: o.tabs.filter((t) => hit(t.title, t.url)) })).filter((o) => o.tabs.length).map((o) => {
+    const from = rows.push(...o.tabs.map((t) => ({ kind: "other", u: t.url, t }))) - o.tabs.length;
+    return { ...o, from };
+  });
   tsel = Math.max(0, Math.min(tsel, rows.length - 1));
   const face = (t) => t.favicon ? `<img class="fav" alt="" src="${esc(t.favicon)}">` : icon("globe");
   const row = (r, n) => {
     const on = n === tsel ? " sel" : "";
     if (r.kind === "tab") return `<div class="item${on}${r.t.asleep ? " asleep" : ""}" role="option" aria-selected="${n === tsel}" data-n="${n}">${face(r.t)}<div class="w"><b>${esc(r.t.title || r.t.url)}</b><small>${esc(host(r.t.url))}${r.t.id === state.active ? " · 지금 탭" : ""}</small></div>
       <button class="btn hover" data-close="${r.t.id}" aria-label="탭 닫기" title="탭 닫기">${icon("close")}</button></div>`;
+    if (r.kind === "other") return `<div class="item${on}" role="option" aria-selected="${n === tsel}" data-n="${n}">${face({ favicon: r.t.icon })}<div class="w"><b>${esc(r.t.title || host(r.u))}</b><small>${esc(host(r.u))}</small></div></div>`;
     return `<div class="item${on}" role="option" aria-selected="${n === tsel}" data-n="${n}">${icon("clock")}<div class="w"><b>${esc(host(r.u))}</b><small>${esc(r.u)}</small></div></div>`;
   };
   paint(`<div class="scrim"></div><div class="pop tabfind rk-menu" role="dialog" aria-label="탭 찾기">
     <div class="search"><input class="rk-input" id="tq" type="search" placeholder="탭 찾기" spellcheck="false" value="${esc(tq)}" role="combobox" aria-expanded="true" aria-controls="tl"></div>
     <div class="list" id="tl" role="listbox">${live.length ? `<div class="rk-label">열린 탭 <span class="rk-num">${live.length}</span></div>${rows.slice(0, live.length).map(row).join("")}` : ""}
-    ${gone.length ? `<div class="rk-label">닫은 탭</div>${rows.slice(live.length).map((r, i) => row(r, live.length + i)).join("")}` : ""}
+    ${gone.length ? `<div class="rk-label">닫은 탭</div>${rows.slice(live.length, live.length + gone.length).map((r, i) => row(r, live.length + i)).join("")}` : ""}
+    ${far.map((o) => `<div class="rk-label">${esc(o.name)} · ${since(o.at)}</div>${o.tabs.map((_t, i) => row(rows[o.from + i], o.from + i)).join("")}`).join("")}
     ${rows.length ? "" : `<div class="rk-empty">${icon("search")}찾은 탭이 없어요</div>`}</div></div>`);
   const go = (n) => { const r = rows[n]; if (!r) return; if (r.kind === "tab") rove.send("rove:select", r.t.id); else rove.send("rove:new-tab", r.u); shut(); };
   root.querySelector(".scrim").addEventListener("mousedown", shut);
@@ -841,9 +855,12 @@ function drawAccount() {
       body = `${who}<hr>${say(`이 PC의 즐겨찾기는 ${a.other} 것이에요`)}${waits}<div class="acts">${button("replace", "이 계정 것만")}${button("connect", "합치기", true)}</div><hr>${item("manage", "sliders", "계정 관리")}${item("leave", "out", "로그아웃")}`;
     } else {
       const line = a.on || a.stopped || a.fail === "disk" ? accountLine(a) : null;
+      const needs = a.live === "out" ? "" : { vault: "RobinPass를 열어야 해요", other: "다른 RobinPass로 잠근 탭이 있어요" }[a.tabs.need] || "";
       body = `${who}<hr>
         <div class="switchrow">${icon("star")}<span>즐겨찾기와 설정 맞추기</span><button class="rk-switch" role="switch" data-do="sync" aria-checked="${a.on}" aria-label="즐겨찾기와 설정 맞추기"${a.live === "in" || a.on ? "" : " disabled"}></button></div>
         ${line ? `<div class="switchrow site"><small class="line${line.bad ? " alarm" : ""}" role="status">${esc(line.text)}</small></div>` : ""}
+        ${a.on ? `<div class="switchrow">${icon("window")}<span>열린 탭 맞추기</span><button class="rk-switch" role="switch" data-do="tabs" aria-checked="${a.tabs.on}" aria-label="열린 탭 맞추기"${a.live === "in" || a.tabs.on ? "" : " disabled"}></button></div>` : ""}
+        ${needs ? `<div class="switchrow site"><small class="line${a.tabs.need === "other" ? " alarm" : ""}" role="status">${needs}</small></div><div class="acts">${a.tabs.need === "other" ? button("tabs-start", "새로 시작") : ""}${button("vault", "RobinPass 열기", true)}</div>` : ""}
         ${a.on && a.live === "out" ? `<div class="acts">${button("signin", "다시 로그인", true)}</div>` : ""}
         <hr>${item("manage", "sliders", "계정 관리")}${item("leave", "out", "로그아웃")}`;
     }
@@ -855,6 +872,7 @@ function drawAccount() {
   root.querySelectorAll("[data-do]").forEach((b) => b.addEventListener("click", () => {
     const d = b.dataset.do;
     if (d === "sync") rove.send("rove:account", a.on ? "off" : "connect");
+    else if (d === "tabs") rove.send("rove:account", "tabs", !a.tabs.on);
     else if (d === "leave" && a.bound) { leavingAccount = true; drawAccount(); if (a.on) rove.send("rove:account", "again"); }
     else if (d === "leave") rove.send("rove:account", "leave", true);
     else if (d === "leave-keep" || d === "leave-clear") { leavingAccount = false; rove.send("rove:account", "leave", d === "leave-keep"); }

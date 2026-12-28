@@ -1,7 +1,8 @@
 // The Robin 계정 in Rove (docs/decisions ADR-008), as Chrome has the Google one: signed in on the web is signed in
-// here. There is no second login: who it is, is asked of RobinCloud with this browser's own cookie, and a cookie
-// that changes only makes it ask again. Bookmarks and settings go to the account when the user turns that on
-// (sync.cjs works out what); passwords are RobinPass's own.
+// here, whichever of our services it was, and signed out here is signed out of them all. There is no second login: who
+// it is, is asked of RobinCloud with this browser's own cookie, and a cookie that changes only makes it ask again.
+// Bookmarks and settings go to the account when the user turns that on (sync.cjs works out what); passwords are
+// RobinPass's own.
 //
 // account.json: { who: { id, user, display, photo }, on, stopped, since, gone, past, kept } — whose this PC's bookmarks
 // are, and how far the two agree. It is written after bookmarks.json: cut off between, the same is only told again.
@@ -16,6 +17,8 @@ const NAME = "account.json";
 const SOON = 2000; // a burst of changes is one request
 const EVERY = 5 * 60e3;
 const PAST = 300;
+// the login of one of our services, by its cookie's name (server/member.mjs, mail.mjs); a second account's has more to it
+const LOGIN = /^(?:__Host-(cloud|rmweb|ai|get)|(cloud|rmweb|ai|get)_session)$/;
 const BACK = 60e3; // looked at again when the window comes to the front, at most this often
 
 // bookmarks, settings: { get(), set(v) }; settings' get gives { key: value } of those kept alike; both have it on the
@@ -25,6 +28,7 @@ function account({ origin, ses, files, lost, bookmarks, settings, tell, signedIn
   let live = "asking"; // asking | in | out | away (no network)
   let who = null; // signed in on the web now
   const owed = new Set(); // what could not be put on the disk: the next time it is, whatever is new
+  let letting = Promise.resolve(false); // being let in with another service's login: every one on its way
   let busy = null, again = false, fail = "", at = 0, looked = 0, soon = 0, asked = 0, wanted = 0;
   const save = () => files.save(NAME, meta, true);
   const strip = (list) => list.map(({ v, d, ...b }) => b);
@@ -47,12 +51,42 @@ function account({ origin, ses, files, lost, bookmarks, settings, tell, signedIn
     } catch { return { status: 0, body: null }; }
   }
 
+  const home = new URL(origin).hostname, ours = /^[\d.]+$/.test(home) ? home : home.split(".").slice(1).join(".");
+  const isLogin = (c) => LOGIN.test(c.name) && `.${c.domain?.replace(/^\./, "")}`.endsWith(`.${ours}`);
+  const logins = async () => (await ses.cookies.get({ domain: ours })).filter(isLogin);
+
+  // signed in at another of our services only (Mail, first of all): that one gives a note, good once, that lets the
+  // member in at RobinCloud, as it does for their pages (yoonrobin.xyz assets/sso.js). True: let in.
+  // wanted: false when somebody signed out meanwhile
+  async function letIn(idle, wanted) {
+    const say = async (url, body, method = "POST") => {
+      if (!wanted()) return null;
+      const r = await ses.fetch(url, { method, body, credentials: "include", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8e3),
+        headers: { origin, ...(idle && url.startsWith(`${origin}/`) ? { "x-robin-idle": "1" } : {}) } }); // (to another origin Chromium asks leave for it first)
+      return r.ok ? r.json() : null;
+    };
+    try {
+      const at = new Set((await logins()).filter((c) => !/cloud/.test(c.name)).map((c) => c.domain.replace(/^\./, "")));
+      for (const peer of at.size ? (await say(`${origin}/api/me`, undefined, "GET"))?.peers || [] : []) {
+        if (!at.has(new URL(peer).hostname)) continue;
+        const got = await say(`${peer}/api/sso/note`).catch((e) => log(`${peer}의 로그인을 못 이어받음: ${e.message}`));
+        if (typeof got?.note === "string" && await say(`${origin}/api/sso`, got.note)) return true;
+      }
+    } catch { /* not reached: signed out, till it is asked again */ }
+    return false;
+  }
+
   // who is signed in on the web now. idle: nobody asked, so the login is not made longer
   async function look(idle) {
     let came = false;
     const turn = ++asked;
     looked = Date.now();
-    const r = await ask("me", null, idle);
+    let r = await ask("me", null, idle);
+    if (r.status === 401 && turn === asked) {
+      const pass = letIn(idle, () => turn === asked);
+      letting = Promise.all([letting, pass]);
+      if (await pass) r = await ask("me", null, idle);
+    }
     if (turn !== asked) return; // asked again since
     if (r.status === 200 && r.body?.id) {
       const { id, user, display, photo } = r.body;
@@ -86,8 +120,7 @@ function account({ origin, ses, files, lost, bookmarks, settings, tell, signedIn
     if (list.some((c) => c.url && !c.del && !c.v) && !put(bookmarks, "bookmarks", bookmarks.get())) { fail = "disk"; return false; }
     const r = await ask("sync", { account: at0.who.id, since: at0.since, changes: list }, idle && !list.length);
     if (meta !== at0 || !meta.on) return false; // signed out, or another account's, meanwhile: this answer is nobody's
-    if (r.status === 401) { live = "out"; who = null; return false; }
-    if (r.status === 409) { await look(idle); return false; }
+    if (r.status === 401 || r.status === 409) { await look(idle); return false; }
     if (r.status !== 200) { fail = r.status ? "server" : "away"; if (!r.status) live = "away"; return false; }
     live = "in";
     if (r.body.back) { // the server has an older copy back: joined again as for the first time, nothing of it written over
@@ -156,7 +189,8 @@ function account({ origin, ses, files, lost, bookmarks, settings, tell, signedIn
   }
   if (meta?.clear) clear(); // could not be, before Rove ended
   // signed out here: what this PC has first, so that it is so whatever comes next. The login ends on the server too
-  // (in Mail, AI and Get with it), and the cookie goes even when the server cannot be reached
+  // (in Mail, AI and Get with it), and the cookies of all of them go even when the server cannot be reached: one left
+  // would sign in again
   async function leave(keep) {
     if (!mine()) { /* what is here is another account's: it stays that one's */ }
     else if (keep) { meta = { ...meta, on: false }; save(); }
@@ -164,20 +198,19 @@ function account({ origin, ses, files, lost, bookmarks, settings, tell, signedIn
     who = null; live = "out"; asked++;
     if (keep) fail = "";
     tell();
+    await letting; // one on its way would leave a cookie behind
     const r = await ask("logout", {});
     if (r.status !== 200) log("로그아웃을 서버에 못 알림: 이 PC에서만 나옴");
-    for (const c of await ses.cookies.get({ url: `${origin}/` }).catch(() => [])) if (isLogin(c)) await ses.cookies.remove(`${origin}/`, c.name).catch(() => {});
+    for (const c of await logins().catch(() => [])) await ses.cookies.remove(`http${c.secure ? "s" : ""}://${c.domain.replace(/^\./, "")}/`, c.name).catch(() => {});
     await look(true);
   }
 
-  const isLogin = (c) => /^(__Host-cloud|cloud_session)$/.test(c.name);
-  const host = new URL(origin).hostname;
   let stirred = 0;
   function watch() {
     ses.cookies.on("changed", (_e, c) => {
-      if (!isLogin(c) || c.domain?.replace(/^\./, "") !== host) return;
+      if (!isLogin(c)) return;
       clearTimeout(stirred);
-      stirred = setTimeout(() => look().then(() => run()), 700);
+      stirred = setTimeout(() => look(true).then(() => run(true)), 700); // (a cookie renewed is nobody's use of it)
     });
     look().then(() => run());
     setInterval(() => { if (meta?.on) run(true); }, EVERY).unref?.();

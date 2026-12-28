@@ -7,7 +7,7 @@ import { rmSync } from "node:fs";
 const c = await createRequire(import.meta.url)("./cloud.cjs").cloud();
 c?.server.unref();
 process.on("exit", () => { if (c) try { c.server.closeAllConnections(); rmSync(c.dir, { recursive: true, force: true }); } catch { /* the system's temp */ } });
-export const env = c ? { ROVE_ACCOUNT: c.origin } : {};
+export const env = c ? { ROVE_ACCOUNT: c.origin, OTHER: c.other } : {};
 
 const H = `globalThis.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 globalThis.CHECK = (name, ok, got) => (ok ? "ok   " : "FAIL ") + name + ": " + JSON.stringify(got);
@@ -17,7 +17,7 @@ globalThis.POP = (js) => R.overlay.webContents.executeJavaScript(js);
 globalThis.BOX = () => POP("document.querySelector('.pop.account')?.innerText.replace(/\\\\s+/g, ' ').trim() || ''");
 globalThis.PRESS = async (d) => { await POP("document.querySelector('.pop.account [data-do=\\"" + d + "\\"]').click(), 1"); await sleep(150); };
 globalThis.AT = process.env.ROVE_ACCOUNT;
-globalThis.SIGN = async (user) => { const t = R.newTab(AT + "/"); await UNTIL(() => t.view.webContents.getURL().startsWith(AT) && !t.view.webContents.isLoading());
+globalThis.SIGN = async (user, at = AT) => { const t = R.newTab(at + "/"); await UNTIL(() => t.view.webContents.getURL().startsWith(at) && !t.view.webContents.isLoading());
   return t.view.webContents.executeJavaScript("fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user: '" + user + "', password: 'pw-" + user + "' }) }).then((r) => r.status)"); };
 globalThis.STAR = (url, title) => { R.bookmarks.push({ url, title, at: Date.now() }); };`;
 
@@ -78,4 +78,10 @@ export default !c ? [{ js: `return "ok    RobinCloud's server is not on this PC:
   { js: `await SIGN("bob"); await UNTIL(() => R.robin.state().other); R.showOverlay({ kind: "account" }); await UNTIL(BOX); await sleep(400); const box = await BOX();
     await R.shot(process.env.SHOTS ? process.env.SHOTS + "/other.png" : process.env.ROVE_HOME + "/s.png");
     return CHECK("another account signs in: nothing goes to it till it is chosen", /ann@yoonrobin\\.xyz 것이에요/.test(box) && /합치기/.test(box) && R.robin.meta.who.user === "ann@yoonrobin.xyz", box);` },
+  // our other service alone knows this browser: as with Mail, where most sign in
+  { js: `R.hideOverlay(); await R.robin.leave(false); await sleep(900); const out = R.robin.state().live; const status = await SIGN("ann", process.env.OTHER);
+    const user = await UNTIL(() => R.robin.state().user), jar = (await R.session().cookies.get({ url: AT })).map((c) => c.name).sort();
+    await R.robin.leave(false); await sleep(900); await R.robin.look(); const after = R.robin.state();
+    const page = await R.active.view.webContents.executeJavaScript("fetch('/api/sso/note', { method: 'POST' }).then((r) => r.status)");
+    return CHECK("signed in at another of our services only: signed in here too, and signed out stays so", out === "out" && status === 200 && user === "ann@yoonrobin.xyz" && jar.includes("cloud_session") && after.live === "out" && !after.user, { out, status, user, jar, after: after.live, page });` },
 ];

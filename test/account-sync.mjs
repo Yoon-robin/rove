@@ -27,14 +27,15 @@ function rove(name, jar = { cookie: "" }) {
     async fetch(url, o) {
       const { signal, credentials, cache, ...rest } = o;
       if (r.before) await r.before(url);
-      r.sent.push({ url, body: o.body && JSON.parse(o.body), idle: !!o.headers["x-robin-idle"] });
-      const res = await fetch(url, { ...rest, headers: { ...o.headers, cookie: jar.cookie, "user-agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/148" } });
+      r.sent.push({ url, body: o.body?.[0] === "{" ? JSON.parse(o.body) : undefined, idle: !!o.headers["x-robin-idle"] });
+      const res = await fetch(url, { ...rest, headers: { ...o.headers, cookie: [jar.cookie, jar.other].filter(Boolean).join("; "), "user-agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/148" } });
       const set = res.headers.get("set-cookie");
-      if (set) jar.cookie = /Max-Age=0/.test(set) ? "" : set.split(";")[0];
+      if (set) jar[/^ai/.test(set) ? "other" : "cookie"] = /Max-Age=0/.test(set) ? "" : set.split(";")[0];
       if (r.after) await r.after(url, res);
       return res;
     },
-    cookies: { on() {}, async get() { return jar.cookie ? [{ name: jar.cookie.split("=")[0] }] : []; }, async remove() { jar.cookie = ""; } },
+    cookies: { on() {}, async get() { return [jar.cookie, jar.other].filter(Boolean).map((x) => ({ name: x.split("=")[0], domain: "127.0.0.1", secure: false })); },
+      async remove(_url, n) { for (const k of ["cookie", "other"]) if (jar[k]?.startsWith(`${n}=`)) jar[k] = ""; } },
   };
   r.a = account({ origin: c.origin, ses, files: f, lost: f.lost, tell() {}, log() {},
     bookmarks: { get: () => r.bookmarks, set(list, deleted) { r.bookmarks = list; if (r.full) { f.save("bookmarks.json", r.disk("bookmarks.json") || [], true); return false; } const ok = f.save("bookmarks.json", list, true); if (deleted) f.renewCopies("bookmarks.json"); return ok; } },
@@ -281,6 +282,29 @@ try {
     B.full = true; await B.a.leave(false); const left = B.a.state().fail;
     const B2 = rove("l", { cookie: "" });
     check("signed out but not cleared, and Rove ended: the next start clears it", left === "clear" && eq(B2.has(), []) && !B2.a.meta && !existsSync(join(B.home, "account.json")), [left, B2.has(), B2.a.meta]);
+  }
+  await fresh();
+  {
+    // signed in at another of our services only, as at Mail; Astra on that, 2026-12-28
+    const ai = await c.login("ann", c.other), offline = async () => { throw new Error("no network"); };
+    const A = rove("n", { cookie: "", other: ai }); await A.a.look(true);
+    check("signed in at another service only: let in, and asked by the clock it is not taken for use at Cloud", A.a.state().user === "ann@yoonrobin.xyz" && A.jar.cookie !== "" && A.sent.length > 3 && A.sent.every((s) => s.idle === s.url.startsWith(c.origin)), A.sent.map((s) => [new URL(s.url).pathname, s.idle]));
+    await A.a.leave(true); await A.a.look();
+    check("... signed out here: of that one too, and it stays so", !A.jar.cookie && !A.jar.other && A.a.state().live === "out", [A.jar, A.a.state().live]);
+
+    const B = rove("o", { cookie: "", other: await c.login("ann", c.other) });
+    let going = null;
+    B.after = async (url) => { if (url.endsWith("/api/sso")) { B.after = null; going = B.a.leave(true); await new Promise((r) => setTimeout(r, 100)); } };
+    const first = B.a.look(); B.a.look(); await first; await going; await B.a.look();
+    check("signed out while it is being let in: signed out", !!going && !B.jar.cookie && !B.jar.other && B.a.state().live === "out" && !B.a.state().user, [!!going, B.jar, B.a.state().live]);
+
+    const D = rove("p", { cookie: await c.login("ann"), other: await c.login("ann", c.other) }); await D.a.look();
+    D.before = offline; await D.a.leave(true); const off = D.a.state().live;
+    const E = rove("p", D.jar); await E.a.look();
+    check("signed out with no network, and Rove started again: signed out", off === "away" && E.a.state().live === "out" && !E.jar.other, [off, E.a.state().live, E.jar]);
+
+    const F = rove("q", { cookie: "", other: "ai_session-0123456789abcdef=x" }); await F.a.look();
+    check("a second account's cookie alone is no login of this one", F.a.state().live === "out" && F.sent.length === 1, F.sent.map((s) => s.url));
   }
   await fresh();
   {

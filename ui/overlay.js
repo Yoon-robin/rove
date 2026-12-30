@@ -166,10 +166,10 @@ for (const [name, type] of [["mousedown", "mouseDown"], ["mousemove", "mouseMove
 addEventListener("wheel", (e) => through(e, { type: "mouseWheel", deltaX: -e.deltaX, deltaY: -e.deltaY, canScroll: true }), { capture: true, passive: true });
 
 rove.on("rove:state", (s) => {
-  const was = state.pass?.state, fetched = state.pass?.synced;
+  const was = state.pass?.state, fetched = state.pass?.synced, far = state.farVisits;
   state = s;
   if (open?.kind === "menu" || open?.kind === "settings" || open?.kind === "search") draw();
-  if (open?.kind === "drawer" && panel !== "history") draw();
+  if (open?.kind === "drawer" && (panel !== "history" || s.farVisits !== far)) draw();
   if (open?.kind === "pass" && s.pass?.state !== was) { pmsg = ""; draw(); }
   else if (open?.kind === "pass" && s.pass?.synced !== fetched && !pbusy && !pagain) draw(); // (not over a password being typed)
   if (open?.kind === "account") drawAccount();
@@ -855,12 +855,14 @@ function drawAccount() {
       body = `${who}<hr>${say(`이 PC의 즐겨찾기는 ${a.other} 것이에요`)}${waits}<div class="acts">${button("replace", "이 계정 것만")}${button("connect", "합치기", true)}</div><hr>${item("manage", "sliders", "계정 관리")}${item("leave", "out", "로그아웃")}`;
     } else {
       const line = a.on || a.stopped || a.fail === "disk" ? accountLine(a) : null;
-      const needs = a.live === "out" ? "" : { vault: "RobinPass를 열어야 해요", other: "다른 RobinPass로 잠근 탭이 있어요" }[a.tabs.need] || "";
+      const kinds = [["tabs", "window", "열린 탭 맞추기", "다른 RobinPass로 잠근 탭이 있어요"], ["visits", "clock", "방문 기록 맞추기", "다른 RobinPass로 잠근 기록이 있어요"]];
+      const asks = a.live === "out" ? [] : kinds.map(([k]) => a[k].need), needs = (text, start) => `<div class="switchrow site"><small class="line${start ? " alarm" : ""}" role="status">${text}</small></div>${start ? `<div class="acts">${button(start, "새로 시작")}</div>` : ""}`;
       body = `${who}<hr>
         <div class="switchrow">${icon("star")}<span>즐겨찾기와 설정 맞추기</span><button class="rk-switch" role="switch" data-do="sync" aria-checked="${a.on}" aria-label="즐겨찾기와 설정 맞추기"${a.live === "in" || a.on ? "" : " disabled"}></button></div>
         ${line ? `<div class="switchrow site"><small class="line${line.bad ? " alarm" : ""}" role="status">${esc(line.text)}</small></div>` : ""}
-        ${a.on ? `<div class="switchrow">${icon("window")}<span>열린 탭 맞추기</span><button class="rk-switch" role="switch" data-do="tabs" aria-checked="${a.tabs.on}" aria-label="열린 탭 맞추기"${a.live === "in" || a.tabs.on ? "" : " disabled"}></button></div>` : ""}
-        ${needs ? `<div class="switchrow site"><small class="line${a.tabs.need === "other" ? " alarm" : ""}" role="status">${needs}</small></div><div class="acts">${a.tabs.need === "other" ? button("tabs-start", "새로 시작") : ""}${button("vault", "RobinPass 열기", true)}</div>` : ""}
+        ${a.on ? kinds.map(([k, ico, name, other], i) => `<div class="switchrow">${icon(ico)}<span>${name}</span><button class="rk-switch" role="switch" data-do="${k}" aria-checked="${a[k].on}" aria-label="${name}"${a.live === "in" || a[k].on ? "" : " disabled"}></button></div>${asks[i] === "other" ? needs(other, `${k}-start`) : ""}`).join("") : ""}
+        ${asks.includes("vault") ? needs("RobinPass를 열어야 해요") : ""}
+        ${asks.some((n) => n === "vault" || n === "other") ? `<div class="acts">${button("vault", "RobinPass 열기", true)}</div>` : ""}
         ${a.on && a.live === "out" ? `<div class="acts">${button("signin", "다시 로그인", true)}</div>` : ""}
         <hr>${item("manage", "sliders", "계정 관리")}${item("leave", "out", "로그아웃")}`;
     }
@@ -872,7 +874,7 @@ function drawAccount() {
   root.querySelectorAll("[data-do]").forEach((b) => b.addEventListener("click", () => {
     const d = b.dataset.do;
     if (d === "sync") rove.send("rove:account", a.on ? "off" : "connect");
-    else if (d === "tabs") rove.send("rove:account", "tabs", !a.tabs.on);
+    else if (d === "tabs" || d === "visits") rove.send("rove:account", d, !a[d].on);
     else if (d === "leave" && a.bound) { leavingAccount = true; drawAccount(); if (a.on) rove.send("rove:account", "again"); }
     else if (d === "leave") rove.send("rove:account", "leave", true);
     else if (d === "leave-keep" || d === "leave-clear") { leavingAccount = false; rove.send("rove:account", "leave", d === "leave-keep"); }
@@ -999,7 +1001,7 @@ async function drawDrawer() {
   const searched = query && (panel === "history" || panel === "bookmarks");
   const empty = searched ? (panel === "history" ? "찾은 기록이 없어요" : "찾은 즐겨찾기가 없어요") : { history: "기록이 없어요", bookmarks: "즐겨찾기가 없어요", downloads: "내려받은 파일이 없어요", sites: "정해 둔 사이트가 없어요", extensions: "확장 프로그램이 없어요" }[panel];
   const foot = panel === "history" && list.length && !query
-    ? (sure ? `<footer><span>기록을 전부 지울까요?</span><button class="rk-btn rk-btn--small" data-no>그만두기</button><button class="rk-btn rk-btn--small rk-btn--danger-fill" data-yes>지우기</button></footer>`
+    ? (sure ? `<footer><span>${state.allVisits ? "모든 기기의 기록을" : "기록을"} 전부 지울까요?</span><button class="rk-btn rk-btn--small" data-no>그만두기</button><button class="rk-btn rk-btn--small rk-btn--danger-fill" data-yes>지우기</button></footer>`
       : `<footer><button class="rk-btn rk-btn--small rk-btn--danger" data-all>기록 모두 지우기</button></footer>`)
     // where new files go, and 바꾸기 to pick another folder (Brave's and Chrome's 위치 · 변경)
     : panel === "downloads" ? `<footer><span class="where" title="${esc(state.downloadDir || "")}">받는 곳 <b>${esc((state.downloadDir || "").split(/[\\/]/).filter(Boolean).pop() || "")}</b></span><button class="rk-btn rk-btn--small" data-dir>바꾸기</button><label class="everytime">매번 묻기<button class="rk-switch" role="switch" data-ask-where aria-checked="${!!state.askWhere}" aria-label="받을 때마다 저장할 곳 묻기"></button></label>${list.some((d) => d.state !== "progressing") ? `<button class="rk-btn rk-btn--small" data-clear>목록 비우기</button>` : ""}</footer>`

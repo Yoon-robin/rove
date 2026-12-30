@@ -92,6 +92,7 @@ let updates = mine && !TEST ? updater({ mine, log, url: process.env.ROVE_UPDATE_
 const file = (name) => join(home, name);
 const { load, flush: flushSaves, keepCopies, renewCopies } = files;
 let robin = null; // the Robin 계정 (account.cjs), from "ready" on
+let farVisits = 0; // how many times its other Roves' visits came: the list open on them is drawn again
 // true: on the disk already (now)
 function save(name, value, now) {
   const ok = files.save(name, value, now);
@@ -269,6 +270,7 @@ function snapshot() {
     isDefault,
     pass: passState(),
     account: cur?.private ? null : robin?.state(overlayOn?.kind === "account") || null,
+    farVisits, allVisits: !!robin?.visits.all,
     sleep: !!settings.sleep,
     cookies: { on: !!settings.cookies, later: !!settings.cookies !== COOKIES_AT_START },
     startLast: settings.start !== "home",
@@ -575,7 +577,12 @@ function record(url, title) {
   if (last && last.url === url && Date.now() - last.at < 30 * 60e3) { last.title = title || last.title; last.at = Date.now(); } else history.push({ url, title: title || url, at: Date.now() });
   if (history.length > HISTORY_MAX) { history = history.slice(-HISTORY_MAX); keepIcons(); }
   save("history.json", history);
+  robin?.visits.changed();
 }
+function keepOnly(left) { history = left; save("history.json", history, true); saveTabs(true); keepIcons(true); renewCopies("history.json", "tabs.json", "icons.json"); }
+// newest first: a list kept newest last, and every visit, with those in the account's other Roves (visits.cjs)
+function* fromLast(list) { for (let i = list.length - 1; i >= 0; i--) yield list[i]; }
+const visited = () => robin?.visits.newest() || fromLast(history);
 
 // each page's icon in its tab, for when it comes back
 const ICONS_KEPT = 60;
@@ -1443,9 +1450,9 @@ function completion(text) {
   const q = text.toLowerCase();
   if (!q || /[\s/:]/.test(q)) return "";
   const off = settings.suggestOff; // ≡ 설정 › 검색엔진 › 주소창 추천
-  for (const list of [off.includes("history") ? [] : history, off.includes("bookmark") ? [] : bookmarks]) for (let i = list.length - 1; i >= 0; i--) {
-    if (!webby(list[i].url)) continue;
-    const h = q.startsWith("www.") ? new URL(list[i].url).hostname : hostOf(list[i].url);
+  for (const list of [off.includes("history") ? [] : visited(), off.includes("bookmark") ? [] : fromLast(bookmarks)]) for (const { url } of list) {
+    if (!webby(url)) continue;
+    const h = q.startsWith("www.") ? new URL(url).hostname : hostOf(url);
     if (h.startsWith(q) && h !== q) return h;
   }
   return "";
@@ -1457,8 +1464,8 @@ function suggestions(text, inline = "") {
   const out = [];
   const take = (list, kind) => {
     if (settings.suggestOff.includes(kind)) return;
-    for (let i = list.length - 1; i >= 0 && out.length < 7; i--) {
-      const it = list[i];
+    for (const it of list) {
+      if (out.length >= 7) break;
       if (seen.has(it.url)) continue;
       const hay = (it.url + " " + (it.title || "")).toLowerCase();
       if (!hay.includes(q)) continue;
@@ -1472,10 +1479,10 @@ function suggestions(text, inline = "") {
   for (const w of windows) {
     if (w.gone || !!w.private !== !!cur?.private) continue;
     const front = w === cur ? active : null;
-    take(w.tabs.filter((t) => t !== front && webby(t.url)).reverse().map((t) => ({ url: t.url, title: t.title, tab: t.id, icon: t.favicon || null })), "tab");
+    take(w.tabs.filter((t) => t !== front && webby(t.url)).map((t) => ({ url: t.url, title: t.title, tab: t.id, icon: t.favicon || null })), "tab");
   }
-  take(bookmarks, "bookmark");
-  take(history, "history");
+  take(fromLast(bookmarks), "bookmark");
+  take(visited(), "history");
   const direct = toUrl(inline || text);
   const first = direct && !direct.startsWith(engine()[1]) ? { kind: "go", url: direct, title: direct } : { kind: "search", url: toUrl(text) || engine()[1] + encodeURIComponent(text.trim()), title: text.trim().replace(/^\?\s*/, "") };
   return [first, ...out.filter((o) => o.kind === "tab" || o.url !== first.url)].slice(0, 8);
@@ -1494,8 +1501,8 @@ function toTab(id) {
 function historyDays(q) {
   const s = (q || "").trim().toLowerCase();
   const list = [];
-  for (let i = history.length - 1; i >= 0 && list.length < 400; i--) {
-    const h = history[i];
+  for (const h of visited()) {
+    if (list.length >= 400) break;
     if (s && !(h.url + " " + h.title).toLowerCase().includes(s)) continue;
     list.push(h);
   }
@@ -1748,7 +1755,7 @@ function messages() {
   on("rove:open", (url, inNew, tabId) => { hideOverlay(); if (!inNew && tabId && toTab(tabId)) return; if (inNew === "window") createWindow({ priv: !!cur?.private, urls: [String(url)] }); else if (inNew) newTab(String(url)); else go(String(url)); });
   on("rove:devtools", () => active?.view.webContents.toggleDevTools());
   on("rove:full", () => { fullTab = null; win.setFullScreen(!win.isFullScreen()); });
-  handle("rove:history", (q) => historyDays(q).map(withIcon));
+  handle("rove:history", (q) => { robin?.visits.again(); return historyDays(q).map(withIcon); });
   handle("rove:bookmarks", (q) => { const s = String(q || "").trim().toLowerCase(); return bookmarks.filter((b) => !s || (b.url + " " + b.title).toLowerCase().includes(s)).reverse().map(withIcon); });
   on("rove:bookmark-rename", (url, title) => { const b = bookmarks.find((x) => x.url === url); if (!b || typeof title !== "string") return; b.title = title.trim().slice(0, 300) || b.url; b.d = 1; save("bookmarks.json", bookmarks); tell(); });
   handle("rove:closed", () => closed.filter((u) => !u.urls).slice(-10).reverse().map((u) => u.url));
@@ -1791,9 +1798,8 @@ function messages() {
     everywhere(tell);
   });
   on("rove:start", (last) => { settings.start = last ? "last" : "home"; save("settings.json", settings); tell(); });
-  const keepOnly = (left) => { history = left; save("history.json", history, true); saveTabs(true); keepIcons(true); renewCopies("history.json", "tabs.json", "icons.json"); };
-  on("rove:forget", (url) => keepOnly(history.filter((h) => h.url !== url)));
-  on("rove:forget-all", () => keepOnly([]));
+  on("rove:forget", (url) => { keepOnly(history.filter((h) => h.url !== url)); robin?.visits.gone(String(url)); });
+  on("rove:forget-all", () => { keepOnly([]); robin?.visits.wipe(); });
   on("rove:unstar", unstar);
   // a file gone since: no open, the list shows it as deleted
   const withFile = (id, then) => { const d = downloads.find((x) => x.id === id); if (d?.state !== "completed") return;
@@ -1851,8 +1857,9 @@ function messages() {
     if (at) { if (what !== "manage") robin.want(); hideOverlay(); newTab(ACCOUNT + at); }
     else if (what === "connect") robin.connect(arg === "replace" ? "replace" : "join");
     else if (what === "off") robin.off();
-    else if (what === "tabs") robin.tabs[arg ? "on" : "off"]();
+    else if (what === "tabs" || what === "visits") robin[what][arg ? "on" : "off"]();
     else if (what === "tabs-start") robin.tabs.start();
+    else if (what === "visits-start") robin.visits.start();
     else if (what === "vault") openVault();
     else if (what === "leave") robin.leave(arg !== false);
     else if (what === "again") robin.back(true);
@@ -1870,7 +1877,7 @@ function messages() {
   handle("rove:pass-save", (name) => passSave(String(name || "")));
   handle("rove:pass-sync", async () => { let count; try { count = await pass.sync(); } catch (e) { return { error: e.message }; } tell(); return { ok: true, count }; });
   on("rove:pass-lock", () => { pass.lock(); peeked = null; tell(); });
-  on("rove:pass-logout", () => { pass.logout(); peeked = null; robin?.tabs.forget(); tell(); });
+  on("rove:pass-logout", () => { pass.logout(); peeked = null; robin?.forget(); tell(); });
   on("rove:relaunch", async () => {
     if (!updates?.state().ready || relaunching) return;
     const n = going();
@@ -2180,7 +2187,7 @@ function tileShown(host, yes) {
 }
 function topSites() {
   const n = {};
-  for (const h of history) {
+  for (const h of visited()) {
     const host = hostOf(h.url);
     if (!host || !webby(h.url) || settings.hiddenSites.includes(host)) continue;
     (n[host] ||= { url: new URL(h.url).origin + "/", host, count: 0 }).count++;
@@ -2214,8 +2221,9 @@ function accountStart(ses) {
         return ok && clean;
       },
     },
+    sealed: { vaultKey: (use, account) => pass?.keyFor(use, account) || null, protect, name: require("node:os").hostname() },
+    visits: { own: { get: () => history, keep(f) { const left = history.filter(f); if (left.length < history.length) keepOnly(left); } }, taken() { farVisits++; everywhere(tell); } },
     tabs: {
-      vaultKey: (use, account) => pass?.keyFor(use, account) || null, protect, name: require("node:os").hostname(),
       list() {
         const normal = windows.filter((w) => !w.private && !w.gone);
         return normal.length ? normal.flatMap((w) => w.tabs.map((t) => ({ url: t.failed || t.url, title: t.title }))) : null;
@@ -2226,12 +2234,13 @@ function accountStart(ses) {
     signedIn: () => setImmediate(() => { if (!cur?.private && !overlayOn) showOverlay({ kind: "account" }); }),
   });
 }
-// the vault's box, for the key of the open tabs. Open already and still without it: its own key was changed elsewhere,
+// the vault's box, for the key of the open tabs and the visits. Open already and still without it: its own key was changed elsewhere,
 // and the new one comes with the password
 async function openVault() {
-  if (pass.status().state === "open" && robin.state().tabs.need === "vault") {
+  const needed = () => { const { tabs: t, visits } = robin.state(); return t.need === "vault" || visits.need === "vault"; };
+  if (pass.status().state === "open" && needed()) {
     await pass.sync().catch((e) => log(`RobinPass: 다시 받기 못 함: ${e.message}`));
-    if (robin.state().tabs.need !== "vault") return;
+    if (!needed()) return;
     pass.lock();
   }
   showOverlay({ kind: "pass" });
@@ -2259,7 +2268,7 @@ function passStart() {
   const ses = session.fromPartition("rove-pass"); // in memory, ours alone
   cleanAgent(ses);
   if (TEST && /^https:\/\/localhost:/.test(PASS)) ses.setCertificateVerifyProc((req, done) => done(req.hostname === "localhost" ? 0 : -3));
-  pass = require("./vault.cjs").vault({ fetch: (u, o) => ses.fetch(u, o), file: file("pass.json"), protect, server: PASS, log, synced: () => robin?.tabs.vaultOpened() });
+  pass = require("./vault.cjs").vault({ fetch: (u, o) => ses.fetch(u, o), file: file("pass.json"), protect, server: PASS, log, synced: () => robin?.vaultOpened() });
   // locked with the screen
   for (const e of ["lock-screen", "suspend"]) powerMonitor.on(e, () => { pass.lock(); peeked = null; tell(); });
 }

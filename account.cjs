@@ -9,10 +9,11 @@
 // When they become another account's or nobody's it goes last: whatever cannot be done, they are still known to be this one's.
 // stopped: another account signed in meanwhile, so what was done here since may be somebody else's: it goes on when the
 // user says so. past: the last deletions told, for a server that got an old backup back. clear: signed out, and they
-// are to go from this PC. tabs: open-tabs.cjs's.
+// are to go from this PC. tabs, untold: open-tabs.cjs's; visits, untoldVisits: visits.cjs's.
 const { createHash } = require("node:crypto");
 const { name, changes, apply, fits } = require("./sync.cjs");
 const { openTabs } = require("./open-tabs.cjs");
+const { visits: madeVisits, VISITS } = require("./visits.cjs");
 
 const NAME = "account.json";
 const SOON = 2000; // a burst of changes is one request
@@ -24,7 +25,7 @@ const BACK = 60e3; // looked at again when the window comes to the front, at mos
 
 // bookmarks, settings: { get(), set(v) }; settings' get gives { key: value } of those kept alike; both have it on the
 // disk when they return (and no older copy of what was deleted), false when they could not. lost: names of files whose last writing could not be read
-function account({ origin, ses, files, lost, bookmarks, settings, tabs, tell, signedIn = () => {}, log }) {
+function account({ origin, ses, files, lost, bookmarks, settings, sealed, tabs, visits, tell, signedIn = () => {}, log }) {
   let meta = files.load(NAME, null);
   let live = "asking"; // asking | in | out | away (no network)
   let who = null; // signed in on the web now
@@ -41,7 +42,8 @@ function account({ origin, ses, files, lost, bookmarks, settings, tabs, tell, si
   const local = () => ({ bookmarks: bookmarks.get(), gone: meta.gone, settings: settings.get(), kept: meta.kept });
   const mine = () => !!meta && (!who || who.id === meta.who.id);
   const going = () => !!meta?.on && live !== "out" && mine();
-  const others = openTabs({ ...tabs, of: () => (going() ? meta : null), ask, save: (clean) => !!meta && save(clean), tell, log });
+  const boxed = { ...sealed, of: () => (going() ? meta : null), ask, save: (clean) => !!meta && save(clean), tell, log };
+  const others = openTabs({ ...boxed, ...tabs }), far = madeVisits({ ...boxed, ...visits, files });
   // → { status, body }; status 0: not reached
   async function ask(path, body, idle) {
     try {
@@ -162,8 +164,8 @@ function account({ origin, ses, files, lost, bookmarks, settings, tabs, tell, si
   // this PC's bookmarks stop being that account's: list is what stays of them. Whose they are goes last, so that what
   // fails on the way is only tried again, and never joined to the next account's. True: done
   function release(list, deleted, more) {
-    Object.assign(meta, { on: false, since: 0, gone: [], past: [], kept: {}, tabs: undefined, untold: undefined }, more);
-    if (!save() || !put(bookmarks, "bookmarks", list, deleted) || !files.drop(NAME)) return false;
+    Object.assign(meta, { on: false, since: 0, gone: [], past: [], kept: {}, tabs: undefined, untold: undefined, visits: undefined, untoldVisits: undefined }, more);
+    if (!files.drop(VISITS) || !save() || !put(bookmarks, "bookmarks", list, deleted) || !files.drop(NAME)) return false;
     meta = null;
     return true;
   }
@@ -181,7 +183,7 @@ function account({ origin, ses, files, lost, bookmarks, settings, tabs, tell, si
   }
   function off() {
     if (!meta) return;
-    others.off(meta);
+    others.off(meta); far.off(meta);
     meta.on = false; again = false;
     clearTimeout(soon); soon = 0;
     save(); tell();
@@ -195,7 +197,7 @@ function account({ origin, ses, files, lost, bookmarks, settings, tabs, tell, si
   // (in Mail, AI and Get with it), and the cookies of all of them go even when the server cannot be reached: one left
   // would sign in again
   async function leave(keep) {
-    const gone = mine() && others.off(meta);
+    const gone = mine() && Promise.all([others.off(meta), far.off(meta)]);
     if (!mine()) { /* what is here is another account's: it stays that one's */ }
     else if (keep) { meta = { ...meta, on: false }; save(); }
     else clear();
@@ -210,9 +212,8 @@ function account({ origin, ses, files, lost, bookmarks, settings, tabs, tell, si
     await look(true);
   }
 
-  function tabsAgain() {
-    if (live === "in" && mine()) others.settle(meta);
-    others.again();
+  function othersAgain() {
+    for (const o of [others, far]) { if (live === "in" && mine()) o.settle(meta); o.again(); }
   }
 
   let stirred = 0;
@@ -222,8 +223,8 @@ function account({ origin, ses, files, lost, bookmarks, settings, tabs, tell, si
       clearTimeout(stirred);
       stirred = setTimeout(() => look(true).then(() => run(true)), 700); // (a cookie renewed is nobody's use of it)
     });
-    look().then(() => { tabsAgain(); return run(); });
-    setInterval(() => { if (meta?.on) { run(true); tabsAgain(); } }, EVERY).unref?.();
+    look().then(() => { othersAgain(); return run(); });
+    setInterval(() => { if (meta?.on) { run(true); othersAgain(); } }, EVERY).unref?.();
   }
   let drawn = "", face = ""; // the picture's name: the screens ask for it again only when this changes
   // counting: the box is open, or something is wrong: how much is not in the account yet
@@ -233,13 +234,17 @@ function account({ origin, ses, files, lost, bookmarks, settings, tabs, tell, si
     const other = !!who && !!meta && who.id !== meta.who.id;
     const waiting = meta && (counting || (meta.on && (fail || live !== "in"))) ? changes(local(), 1e6).list.length : 0;
     return { live, user: shown?.user || "", display: shown?.display || "", face, on: !!meta?.on && !other, bound: !!meta && !other && !!shown,
-      stopped: !!meta?.stopped && !!shown && !other, busy: !!busy, at, fail, waiting, other: other ? meta.who.user : "", tabs: others.state(other ? null : meta) };
+      stopped: !!meta?.stopped && !!shown && !other, busy: !!busy, at, fail, waiting, other: other ? meta.who.user : "", tabs: others.state(other ? null : meta), visits: far.state(other ? null : meta) };
   }
   return { state, look, run, changed, removed, connect, off, leave, watch, clear() { clear(); tell(); },
-    tabs: { ...others, off() { others.off(meta); tell(); }, forget: () => others.forget(meta) },
+    tabs: { ...others, off() { others.off(meta); tell(); } },
+    visits: { ...far, off() { far.off(meta); tell(); }, gone: (url) => far.gone(meta, url), wipe: () => far.wipe(meta), get all() { return !!meta?.visits; } },
+    // RobinPass was opened, or signed out of
+    vaultOpened() { others.vaultOpened(); far.vaultOpened(); },
+    forget() { others.forget(meta); far.forget(meta); },
     want() { wanted = Date.now(); },
     // the window is in front again, or the panel open
-    back(now) { if (now || Date.now() - looked > BACK) return look().then(() => { tabsAgain(); return run(); }); },
+    back(now) { if (now || Date.now() - looked > BACK) return look().then(() => { othersAgain(); return run(); }); },
     photo: () => (state(), drawn), get meta() { return meta; } };
 }
 module.exports = { account };

@@ -27,7 +27,8 @@ export default [
       X.keyIs("Ctrl+Shift+9", k("Digit9", { c: 1, s: 1 })), X.keyIs("Alt+Up", k("ArrowUp", { a: 1 })),
       X.keyIs("Ctrl+Shift+Y", k("KeyY", { c: 1 })), X.keyIs("Shift+Y", k("KeyY", { s: 1 })), X.keyIs("Command+Y", k("KeyY", { c: 1 })), X.keyIs(undefined, k("KeyY", { c: 1 })), X.keyIs("Ctrl+Y", k("KeyU", { c: 1 }))];
     return CHECK("which keys a suggested_key is", JSON.stringify(got) === "[true,true,true,true,true,false,false,false,false,false]", got);` },
-  { js: `await wc().loadURL(PAGE); await sleep(800); return "page ready " + EXT.id + " " + wc().getURL().slice(-9);` },
+  { js: `await wc().loadURL(PAGE); // its worker hears of the key once it is up, which on a busy PC is later than the page
+    await UNTIL(() => Object.values(process.mainModule.require("electron").session.fromPartition("persist:rove").serviceWorkers.getAllRunning()).some((w) => w.scope.includes(EXT.id)), 10000); await sleep(1200); return "page ready " + EXT.id + " " + wc().getURL().slice(-9);` },
   { js: `PRESS("U", ["control", "shift"]); const ms = await UNTIL(() => /#got-say-/.test(wc().getURL()));
     const got = { ms, url: wc().getURL().split("#")[1], tab: wc().id, saw: await wc().executeJavaScript("K") };
     return CHECK("Ctrl+Shift+U: chrome.commands.onCommand('say', tab), the page does not get it", ms >= 0 && got.url === "got-say-" + got.tab && !got.saw.includes("U") && !got.saw.includes("u"), got);` },

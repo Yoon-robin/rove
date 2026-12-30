@@ -54,6 +54,11 @@ for (let i = 0; i < 60; i++) { if (await run("return !!(R && R.win && R.active &
 await run(`const { app, webContents } = process.mainModule.require("electron"); globalThis.__wrong = new Set();
   const listen = (wc) => wc.on("console-message", (e) => { if (e.level === "error" && /^Uncaught/.test(e.message) && /[\\\\/](ui[\\\\/][^\\\\/]*|preload\\.cjs)$/.test(e.sourceId || "")) __wrong.add(e.message + " (" + e.sourceId.split(/[\\\\/]/).pop() + ":" + e.lineNumber + ")"); });
   app.on("web-contents-created", (_e, wc) => listen(wc)); webContents.getAllWebContents().forEach(listen);`);
+// a window an extension's button opens would come up on the real screen and take the keyboard from whoever is at
+// the PC, and shuts the moment they press elsewhere (or another test's comes up): here it is there unseen instead
+if (!env.ROVE_TEST_FOCUS) await run(`const { app } = process.mainModule.require("electron");
+  app.on("browser-window-created", (_e, w) => { if (!w.getParentWindow() || w.isMovable()) return; // (a page's own small window can be moved)
+    w.setFocusable(false); w.setOpacity(0); w.show = () => w.showInactive(); });`);
 for (const s of steps) {
   if (s.wait) await sleep(s.wait);
   if (s.js) { const v = await run(s.js); if (v !== undefined) console.log(typeof v === "string" ? v : JSON.stringify(v)); }

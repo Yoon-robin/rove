@@ -2,7 +2,7 @@
 // this PC, so that the two sides are tried together and not a stand-in's idea of the other. ROVE_CLOUD: where that
 // file is; otherwise the checkouts beside this one. null: not on this PC (it is not in Rove's public repository).
 const { createServer } = require("node:http");
-const { existsSync, mkdtempSync, rmSync } = require("node:fs");
+const { existsSync, mkdtempSync, readdirSync, rmSync, statSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
 const { pathToFileURL } = require("node:url");
@@ -23,6 +23,8 @@ async function cloud({ port = 0, names = false } = {}) {
   await new Promise((r) => second.listen(0, "127.0.0.1", r));
   second.unref();
   const other = `http://${at("ai")}:${second.address().port}`, ROBIN_SSO_SECRET = "made-up-for-the-tests-0123456789abcdef", MOCK = "ann:pw-ann,bob:pw-bob";
+  // Windows keeps the folder while this process has its database open (end() can not take it): the ones left by earlier runs
+  for (const d of readdirSync(tmpdir())) if (d.startsWith("rove-cloud-")) try { const at = join(tmpdir(), d); if (Date.now() - statSync(at).mtimeMs > 3600e3) rmSync(at, { recursive: true, force: true }); } catch { /* in use */ }
   const dir = mkdtempSync(join(tmpdir(), "rove-cloud-"));
   // (it asks Cloud whether a member has a second step; the made-up ones have none)
   const factors = serveFactors(join(dir, "devices.sqlite"), { isActive: () => true, secondFactor: async () => "ok" });

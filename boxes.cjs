@@ -4,14 +4,14 @@
 //
 // Kept in account.json, under use: { device, kid, key } — there while it is on. key: out of the vault once it was opened,
 // and closed again with Windows' own (protect), so that a locked vault stops nothing. Under owed: [device], turned off
-// while the server could not be told: its box is taken away when it can.
+// while the server could not be told: its box is taken away when it can. ({ device, ... }: last(who, it) goes first.)
 const { randomBytes } = require("node:crypto");
 const { kidOf } = require("./sealed.cjs");
 
 // of(): account.json while the account goes, else null; ask, save: account.cjs's (save(true): no older copy either).
 // vaultKey(use, account): from the open vault, null when it is locked. anew(): another key or account, or turned on anew:
 // what was known goes. push(): this one's is told. m, below: account.json, also where the account is not going
-function boxes({ use, path, owed, title, of, ask, save, vaultKey, protect, tell, log, anew, push }) {
+function boxes({ use, path, owed, title, of, ask, save, vaultKey, protect, tell, log, anew, push, last = async () => true }) {
   let key = null, whose = null, seq = 0;
   let need = ""; // vault: to be opened first | other: what is there was sealed with another vault's key | away
   let there = ""; // other: that key's kid
@@ -56,16 +56,16 @@ function boxes({ use, path, owed, title, of, ask, save, vaultKey, protect, tell,
     if (!list?.length) return Promise.resolve();
     const all = [...list]; // (signed out, account.json forgets them before their turn comes)
     return inTurn(async () => {
-      for (const device of all) {
-        if (!await send(m.who, device, () => ({ box: null }))) return;
-        list.splice(list.indexOf(device) >>> 0, 1); // the list itself: a copy of account.json has the same one
+      for (const it of all) {
+        if (it.device && !await last(m.who, it) || !await send(m.who, it.device || it, () => ({ box: null }))) return;
+        list.splice(list.indexOf(it) >>> 0, 1); // the list itself: a copy of account.json has the same one
         save();
       }
     });
   }
-  function off(m) {
+  function off(m, more) {
     if (!m?.[use]) return Promise.resolve();
-    m[owed] = [...(m[owed] || []), m[use].device];
+    m[owed] = [...(m[owed] || []), more ? { ...m[use], ...more } : m[use].device];
     delete m[use];
     whose = null; key = null; reset();
     save(true);

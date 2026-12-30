@@ -42,7 +42,9 @@ npm run build          # out/Rove-win32-x64/Rove.exe (약 360MB)
 | `main.cjs` | 창, 탭(WebContentsView), 단축키, 방문 기록·즐겨찾기·내려받기, 권한과 묻기 띠, 위험한 파일, 오류 페이지 |
 | `config.cjs` | 시작 페이지, 검색, RobinPass 서버, 업데이트 주소와 릴리스 공개 키 — 내 Rove를 만들 때 바꾸는 곳 |
 | `files.cjs` | Rove가 쓰는 작은 파일(기록·즐겨찾기·설정·탭): 디스크에 다 쓴 뒤에 이름을 바꾸고, 못 읽으면 `.broken`으로 치워 두고 지난번 사본 `.bak`으로 되살림. 기록을 지우면 사본도 지움 |
-| `open-tabs.cjs`·`sealed.cjs` | 계정의 다른 Rove에서 열린 탭: RobinPass 금고에서 만든 열쇠로 여기서 잠가 보내고(서버는 못 읽음), 탭 찾기를 열 때 받아서 풂 |
+| `boxes.cjs`·`sealed.cjs` | 계정의 다른 Rove에게 잠가 보내는 상자: RobinPass 금고에서 만든 열쇠로 여기서 잠금(서버는 못 읽음), 따로 켜고 끄기, 차례 |
+| `open-tabs.cjs` | 다른 Rove에서 열린 탭: 탭 찾기를 열 때 받음 |
+| `visits.cjs` | 다른 Rove의 방문 기록: 서랍·주소창·새 탭 타일에 같이 보이고, 지운 것은 모든 기기에서 지움. 받은 것은 `visits.json`(켜져 있을 때만) |
 | `account.cjs`·`sync.cjs` | Robin 계정: RobinCloud에 누구로 로그인했는지 묻고(이 브라우저의 쿠키로, 따로 로그인 없음), 사용자가 켜면 즐겨찾기와 설정 몇 가지를 계정과 맞춤. `sync.cjs`는 셈만(무엇을 보내고 무엇을 받을지), `account.cjs`가 보내고 저장함. 서버 주소는 `config.cjs`의 `account`, 비우면 단추가 안 보임 |
 | `update.cjs` | 설치 버전 업데이트: `latest.json`의 서명(Ed25519)과 zip의 sha256을 맞춰 본 뒤 옆 폴더에 풀고 `current`를 옮김 |
 | `blocker.cjs` | 광고·추적 막기: `lists.bin`을 읽어 `persist:rove`의 요청을 맞춰 봄 |
@@ -63,7 +65,7 @@ npm run build          # out/Rove-win32-x64/Rove.exe (약 360MB)
 | `test/setup-flow.mjs` | 설치 창 전체(받기·확인·지우기)를 만들어 낸 릴리스로 임시 폴더에서 시험 |
 | `tools/bench.mjs` | 켜는 시간·메모리·손맛 재기(다른 버전·Brave와 번갈아) |
 | `tools/look.mjs` | 모든 화면을 상태마다 그림으로 찍기(디자인을 바꾼 뒤 봄) |
-| `test/cloud.cjs` | 계정 시험(`account`·`account-sync`·`open-tabs`)이 쓰는 RobinCloud: 옆 폴더의 `server/cloud.mjs`를 만들어 낸 회원으로 켬, 없으면 그 시험은 건너뜀 |
+| `test/cloud.cjs` | 계정 시험(`account`·`account-sync`·`open-tabs`·`visits`)이 쓰는 RobinCloud: 옆 폴더의 `server/cloud.mjs`를 만들어 낸 회원으로 켬, 없으면 그 시험은 건너뜀 |
 | `test/pass-account.cjs` | 시험용 Vaultwarden(https://localhost)에 임시 계정과 항목 둘 만들기(`codes`면 인증 코드 시험용 셋 더) |
 
 - 페이지는 `persist:rove` 세션, 샌드박스. preload는 두 확장 라이브러리의 것뿐이에요(확장의 쪽과 콘텐츠 스크립트에 chrome.* API, chromewebstore.google.com에만 설치 API). `rove://`는 기본 세션에만 있어서 페이지에서는 못 열어요.

@@ -12,7 +12,8 @@
 //
 // visits.json, there while it is on: { device, kid, joined, wiped, wipe, goneRev, gone, owes, waits, boxes }. boxes: the
 // others', { device: { seq, name, list } }. wipe, owes: pressed, and what was deleted, that the server does not know yet.
-// waits: addresses deleted while there was no key to mark them with, sealed by Windows (protect).
+// waits: the addresses deleted that the server does not know yet, sealed by Windows (protect): there may be no key to
+// mark them with, or another one tomorrow.
 const { createHmac } = require("node:crypto");
 const { promisify } = require("node:util");
 const zlib = require("node:zlib");
@@ -33,32 +34,37 @@ const isWeb = (v) => typeof v?.url === "string" && /^https?:\/\//.test(v.url) &&
 // taken(): the others' changed. The others: boxes.cjs
 function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tell, log }) {
   let kept = null, others = [], at = 0, toldAt = 0, news = true, soon = 0, changes = 0;
+  let unmarked = true; // waits has some without a mark yet
   let marks = new WeakMap(); // visit → its mark
-  const box = boxes({ use: "visits", path: "history", owed: "untoldVisits", title: "방문 기록을", of, ask, save, vaultKey, protect, tell, log, push: () => sync(),
-    anew() { const had = others.length; kept = null; others = []; at = toldAt = 0; news = true; marks = new WeakMap(); if (had) taken(); } });
+  const box = boxes({ use: "visits", path: "history", owed: "untoldVisits", title: "방문 기록을", of, ask, save, vaultKey, protect, tell, log, last, push: () => sync(),
+    anew() { const had = others.length; kept = null; others = []; at = toldAt = 0; news = unmarked = true; marks = new WeakMap(); if (had) taken(); } });
   const about = (account, what, n) => [account, "visits", what, String(n)];
   const markOf = (url) => createHmac("sha256", box.key).update(url).digest("base64url").slice(0, 22);
   const mark = (url, when) => { const m = markOf(url); if (when > (kept.gone[m] || 0)) { kept.gone[m] = when; kept.owes = true; } };
   const isGone = (v, gone = kept.gone) => { let m = marks.get(v); if (!m) marks.set(v, (m = markOf(v.url))); return v.at <= (gone[m] || 0); };
-  const lives = (v) => v.at > kept.wiped && !(Object.keys(kept.gone).length && isGone(v));
+  // those that nobody deleted
+  function living(list) { const any = Object.keys(kept.gone).length > 0; return list.filter((v) => v.at > kept.wiped && !(any && isGone(v))); }
 
   // (another key: nothing there can be read with it, but when everything went, and what is still to be said, stays)
   function open({ device, kid = "" }) {
     if (kept?.device !== device || kept.kid !== kid) {
       const was = files.load(NAME, null), ours = was?.device === device && !!was.gone && !!was.boxes;
       kept = ours && was.kid === kid ? was : { device, kid, joined: ours && was.joined, wiped: ours ? was.wiped : 0, wipe: ours ? was.wipe : 0, goneRev: 0, gone: {}, owes: false, waits: ours ? was.waits : [], boxes: {} };
+      unmarked = true;
       if (box.key) gather();
     }
-    if (!box.key || !kept.waits.length) return;
+    if (!box.key || !unmarked) return;
+    unmarked = false;
+    if (!kept.waits.length) return;
     for (const s of kept.waits) { const said = protect.open(s); if (said) mark(...JSON.parse(said)); }
-    kept.waits = [];
-    write(true); gather();
+    gather(); write(true);
   }
   const write = (now) => files.save(NAME, kept, now);
   function trim() { const all = Object.entries(kept.gone); if (all.length > MARKS) kept.gone = Object.fromEntries(all.sort((a, b) => b[1] - a[1]).slice(0, MARKS)); }
+  // (what was deleted goes from the boxes themselves: they are written down)
   function gather() {
-    const any = Object.keys(kept.gone).length > 0;
-    others = Object.values(kept.boxes).flatMap((b) => b.list).filter((v) => v.at > kept.wiped && !(any && isGone(v))).sort((a, b) => a.at - b.at).slice(-OTHERS);
+    for (const b of Object.values(kept.boxes)) b.list = living(b.list);
+    others = Object.values(kept.boxes).flatMap((b) => b.list).sort((a, b) => a.at - b.at).slice(-OTHERS);
     taken();
   }
 
@@ -67,6 +73,7 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     const list = JSON.parse((await unsqueeze(Buffer.from(z, "base64"), { maxOutputLength: OPEN })).toString("utf8")), now = Date.now();
     return { seq: b.seq, name: String(from).slice(0, 60), list: list.slice(-MOST).map(([url, title, when]) => ({ url, title: String(title || url).slice(0, 300), at: Math.min(when, now) })).filter((v) => isWeb(v) && v.at > 0) };
   }
+  const after = (gone, at) => Object.fromEntries(Object.entries(gone).filter(([, when]) => when > at));
   // the server's answer: what it says was deleted, and the others' boxes
   async function take(body, account, still) {
     const was = kept, got = {};
@@ -75,7 +82,9 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     let fresh = Object.keys(got).length > 0;
     if (body.wiped > kept.wiped) {
       Object.assign(kept, { wiped: body.wiped, goneRev: 0, boxes: {} });
-      kept.gone = Object.fromEntries(Object.entries(kept.gone).filter(([, when]) => when > body.wiped));
+      kept.gone = after(kept.gone, body.wiped);
+      kept.owes = Object.keys(kept.gone).length > 0; // that went there with the rest
+      toldAt = 0;
       if (kept.joined) own.keep((v) => v.at > body.wiped);
       fresh = true;
     }
@@ -92,8 +101,8 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     kept.joined = true;
     for (const d of Object.keys(kept.boxes)) if (!body.there[d]) { delete kept.boxes[d]; fresh = true; }
     Object.assign(kept.boxes, got);
-    if (fresh || !wrote) write();
     if (fresh) gather();
+    if (fresh || !wrote) write();
     return true;
   }
 
@@ -126,10 +135,11 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
         const n = changes;
         trim();
         if (!(r = await talk({ gone: seal(kept.gone, k, about(id, "gone", "")) }))) return;
-        if (r.took && n === changes) { kept.owes = false; write(); }
+        if (r.took && n === changes) { kept.owes = false; kept.waits = []; write(); }
         continue;
       }
-      if (r && r.there[me.device] && (!news || within(toldAt, EVERY))) break;
+      // (its box not there: somebody deleted everything, or there are too many of them)
+      if (r && (within(toldAt, EVERY) || (r.there[me.device] && !news))) break;
       const n = changes, z = await pack();
       if (!still()) return;
       r = await heard(await box.send(m.who, me.device, (seq) => ({ ...known(), box: seal({ name, z }, k, about(id, me.device, seq)), ...(begin ? { over: begin.over } : {}) }), still));
@@ -141,10 +151,27 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
   // this one's visits, packed so that the box fits
   async function pack() {
     const since = Date.now() - DAYS;
-    for (let list = own.get().filter((v) => v.at > since && isWeb(v) && lives(v)).slice(-MOST); ; list = list.slice(Math.ceil(list.length / 4))) {
+    for (let list = living(own.get().filter((v) => v.at > since && isWeb(v))).slice(-MOST); ; list = list.slice(Math.ceil(list.length / 4))) {
       const z = (await squeeze(JSON.stringify(list.map((v) => [v.url, String(v.title || "").slice(0, 300), v.at])), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })).toString("base64");
       if (!list.length || (z.length * 4 / 3 + 8192 < BOX && list.reduce((n, v) => n + v.url.length + 330, 0) * 3 < OPEN)) return z;
     }
+  }
+
+  // turned off with something deleted that nobody was told: it: { device, kid, key, wiped, wipe, goneRev, gone }. False: later
+  async function last({ id }, it) {
+    const key = Buffer.from(protect.open(it.key) || "", "base64");
+    let { wiped, goneRev, gone } = it, r = null;
+    const talk = async (more) => { const got = await ask("history", { account: id, device: it.device, kid: it.kid, wiped, goneRev, ...more }, true); r = got.status === 200 ? got.body : null; return !!r; };
+    if (!await talk(it.wipe ? { wipe: it.wipe } : {})) return false;
+    for (let i = 0; i < 4 && !r.other; i++) {
+      if (r.wiped > wiped) { wiped = r.wiped; gone = after(gone, wiped); }
+      if (!Object.keys(gone).length) return true;
+      goneRev = r.goneRev;
+      if (r.gone) for (const [m, when] of Object.entries(unseal(r.gone, key, about(id, "gone", "")))) gone[m] = Math.max(when, gone[m] || 0);
+      if (!await talk({ gone: seal(gone, key, about(id, "gone", "")) })) return false;
+      if (r.took) return true;
+    }
+    return !!r.other;
   }
 
   function later(ms) {
@@ -157,15 +184,22 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     if (!m?.visits) return;
     box.hasKey(m.visits); open(m.visits);
     f(); news = true; changes++;
-    write(true);
     if (box.key) gather();
+    write(true);
     clearTimeout(soon); soon = 0; toldAt = 0;
     later(SOON);
   }
   const { state, on, settle, vaultOpened } = box;
   return {
     state, on, settle, vaultOpened,
-    off(m) { clearTimeout(soon); soon = 0; if (m?.visits) files.drop(NAME); return box.off(m); },
+    off(m) {
+      clearTimeout(soon); soon = 0;
+      if (!m?.visits) return Promise.resolve();
+      box.hasKey(m.visits); open(m.visits);
+      const { wiped, wipe, goneRev, gone } = kept, owes = box.key && kept.owes;
+      files.drop(NAME);
+      return box.off(m, wipe || owes ? { wiped, wipe, goneRev, gone: owes ? gone : {} } : null);
+    },
     // signed out of RobinPass: what came sealed does not stay open here
     forget(m) { if (m?.visits) { open(m.visits); kept.boxes = {}; write(true); } box.forget(m); },
     start: () => sync(box.begin),
@@ -175,9 +209,9 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     changed() { if (!box.mine()) return; news = true; changes++; later(Math.max(SOON, toldAt + EVERY - Date.now())); },
     // the user deletes an address, or everything: here (own) it is gone already. m: account.json, signed out as well
     gone(m, url) { deleted(m, () => {
-      if (box.key) mark(url, Date.now());
-      else { const s = protect.seal(JSON.stringify([url, Date.now()])); if (s) kept.waits.push(s); }
-      for (const b of Object.values(kept.boxes)) b.list = b.list.filter((v) => v.url !== url);
+      const s = protect.seal(JSON.stringify([url, Date.now()]));
+      if (s) kept.waits.push(s);
+      if (box.key) mark(url, Date.now()); else unmarked = true;
     }); },
     wipe(m) { deleted(m, () => Object.assign(kept, { wipe: Date.now(), gone: {}, owes: false, waits: [], boxes: {} })); },
     // every visit of the account, newest first: own ones and the others'

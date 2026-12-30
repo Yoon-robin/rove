@@ -18,10 +18,11 @@ const dir = mkdtempSync(join(tmpdir(), "rove-visits-"));
 try {
   const user = randomBytes(64), t0 = Date.now() - 3600e3;
   let id = "";
+  const cookie = await c.login("ann");
   const v = (n, at = t0 + n * 1000) => ({ url: `https://made-up.example/${n}`, title: `쪽 ${n}`, at });
   // one Rove
   async function rove(name, list, root = user) {
-    const home = mkdtempSync(join(dir, "r-")), cookie = await c.login("ann"), r = { home, list, root, sent: [], saved: null, taken: 0, down: false, on: true };
+    const home = mkdtempSync(join(dir, "r-")), r = { home, list, root, sent: [], saved: null, taken: 0, down: false, on: true };
     const ask = async (path, body) => {
       if (r.down || body?.account === "-") return { status: 0, body: null };
       r.sent.push(body);
@@ -101,13 +102,35 @@ try {
     check("an old copy of the server's file: what was deleted since stays deleted", [A, B].every((r) => !/4/.test(r.sees())) && /5/.test(A.sees()), { A: A.sees(), B: B.sees() });
     await F.t.off(F.meta); }
 
-  { // another vault
-    const E = await rove("다섯째", [v(6, Date.now())], randomBytes(64)); E.t.on(); await E.turn(); const { need: first } = E.t.state(E.meta), sent = E.sent.filter((s) => s.box).length;
+  const E = await rove("다섯째", [v(6, Date.now())], randomBytes(64)); { // another vault
+    E.t.on(); await E.turn(); const { need: first } = E.t.state(E.meta), sent = E.sent.filter((s) => s.box).length;
     await all(E, A); check("another vault's key: stops and says so, and sends nothing", first === "other" && sent === 0 && E.t.state(E.meta).need === "other" && A.t.state(A.meta).need === "", { first, sent });
     await E.t.start(); await all(E, A); check("새로 시작: only that key's there, and the others stop, their own lists whole", E.t.state(E.meta).need === "" && E.sees() === "6" && A.t.state(A.meta).need === "other" && A.list.length > 0, { E: E.sees(), A: A.t.state(A.meta) });
     A.wipe(); await A.turn(); A.root = B.root = E.root; await all(A, B); await all(E, B);
     check("everything deleted while another key was in the way: it goes when the right vault is open", E.sees() === "" && B.sees() === "", { E: E.sees(), B: B.sees() });
     A.list = [v(1, Date.now())]; await all(A, E); }
+
+  { // everything deleted long ago by one that was away: what others deleted since stays deleted, and what they visited is there
+    const G = await rove("일곱째", [v(1, Date.now())], A.root); A.list = []; B.list = []; for (const r of [G]) { r.t.on(); await r.turn(); } await all(A, B, G); G.down = true; G.wipe(); await wait(20);
+    const C = await rove("여덟째", [v(3, Date.now()), v(4, Date.now())], A.root); C.t.on(); await C.turn(); C.down = true; await all(B); B.forget(3); B.list.push(v(5, Date.now())); await wait(2300); await B.turn(); await all(A); const disk = (A.files.flush(), A.disk());
+    G.down = false; await all(G); await all(B); C.down = false; await all(C, A, G); await all(B);
+    check("everything deleted long ago is told only now: what was deleted and visited since stays so", [A, B, C, G].every((r) => r.sees() === "5,4"), [A, B, C, G].map((r) => r.sees()));
+    check("one deleted elsewhere is not left in what is kept of the others' here", /example\/4"/.test(disk) && !/example\/3"/.test(disk), disk.length);
+    // deleted, and turned off before it was told: with the network, without it, and everything
+    G.forget(4); await G.t.off(G.meta); await all(A, C); const one = [A.sees(), C.sees()]; G.t.on(); await G.turn(); await all(G); G.down = true; G.forget(5); await G.t.off(G.meta); const owed = G.saved.untoldVisits.length, words = JSON.stringify(G.saved); G.down = false; await G.t.settle(G.meta); await all(A, B); const two = [A.sees(), B.sees()];
+    check("deleted and then turned off: told all the same, also when it could not be then", one.join() === "5,5" && owed === 1 && !/made-up/.test(words) && two.join() === "," && !G.saved.untoldVisits.length && G.disk() === "", { one, owed, two });
+    C.list = [v(6, Date.now()), v(7, Date.now())]; await all(C, A); G.t.on(); await G.turn(); G.t.forget(G.meta); G.wipe(); await G.t.off(G.meta); await all(A, C);
+    check("everything deleted and then turned off, RobinPass signed out: told", A.sees() === "" && C.sees() === "", [A.sees(), C.sees()]);
+    // deleted while away and turned off, and everything was deleted elsewhere before it could be told
+    C.list = [v(8, Date.now())]; await all(C, A); G.t.on(); await G.turn(); await all(G); G.down = true; G.forget(8); await G.t.off(G.meta); await wait(5); A.wipe(); await wait(2300); await A.turn(); G.down = false; await G.t.settle(G.meta);
+    check("and everything deleted elsewhere before it was told: nothing is owed for ever", !G.saved.untoldVisits.length, G.saved.untoldVisits.length);
+    { // an old copy from before anything was deleted
+      const f = join(c.dir, "rove", readdirSync(join(c.dir, "rove")).find((x) => /\.history\.sealed$/.test(x))); C.list = [v(9, Date.now())]; await all(C, A); const old = readFileSync(f); A.forget(9); await wait(2300); await A.turn(); writeFileSync(f, old); await all(A, C);
+      check("a server's copy from before any deletion: told again", C.sees() === "" && A.sees() === "", { A: A.sees(), C: C.sees() }); }
+    // deleted while away, and the vault got a new key before it was told
+    C.list = [v(8, Date.now())]; await all(C, A); A.down = true; A.forget(8); const root = randomBytes(64); A.root = B.root = C.root = E.root = root; A.t.vaultOpened(); A.down = false; await all(A); if (A.t.state(A.meta).need === "other") await A.t.start(); await all(C, A);
+    check("a new key for the vault meanwhile: still told", C.sees() === "" && A.sees() === "", { A: A.sees(), C: C.sees(), need: A.t.state(A.meta).need });
+    await C.t.off(C.meta); await all(A, B); A.list = [v(1, Date.now())]; await all(A); }
 
   { // turned off while a box is on its way
     let open; A.late = new Promise((r) => { open = r; }); A.start(); A.t.again(); await wait(100); const off = A.t.off(A.meta); open(); await off; A.late = null; await A.turn(); await all(B);
@@ -116,7 +139,7 @@ try {
   { // what another Rove says is not taken at its word; and much of it
     A.t.on(); await A.turn(); const { device, kid } = A.meta.visits, key = Buffer.from(protect.open(A.meta.visits.key), "base64"), zlib = need("node:zlib"); let n = Date.now() + 1000; A.files.flush(); const { wiped } = JSON.parse(A.disk());
     const put = async (list, k = key, raw) => { const seq = ++n, z = zlib.brotliCompressSync(raw || JSON.stringify(list), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 1 } }).toString("base64");
-      return (await fetch(`${c.origin}/api/rove/history`, { method: "POST", headers: { cookie: await c.login("ann"), "x-robin-rove": "1", "content-type": "application/json" }, body: JSON.stringify({ account: id, kid, device, wiped, seq, box: seal({ name: "x", z }, k, [id, "visits", device, String(seq)]) }) })).status; };
+      return (await fetch(`${c.origin}/api/rove/history`, { method: "POST", headers: { cookie, "x-robin-rove": "1", "content-type": "application/json" }, body: JSON.stringify({ account: id, kid, device, wiped, seq, box: seal({ name: "x", z }, k, [id, "visits", device, String(seq)]) }) })).status; };
     const now = Date.now(), s1 = await put([["javascript:alert(1)", "x", now], ["file:///C:/x", "x", now], ["https://ok.example/", "쪽 내일", now + 9e8], ["https://no.example/", "x", "어제"], ["https://t.example/", null, now - 5]]); await all(B); const web = [...B.t.newest()];
     check("only web addresses with a time come out of a box, none in the future", s1 === 200 && web.length === 2 && web.every((x) => /^https:/.test(x.url) && x.at <= Date.now() && typeof x.title === "string"), web);
     await put([["https://no.example/", "x", now]], randomBytes(32)); await all(B); const wrong = B.sees(), said = B.log; await put(null, key, Buffer.alloc(20e6, " ")); B.log = ""; await all(B);

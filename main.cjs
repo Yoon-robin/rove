@@ -718,15 +718,11 @@ function wire(tab) {
     const clicked = Date.now() - (tab.input || 0) < ACTIVATION_MS;
     tab.input = 0; // used up by this one, as Chromium's transient activation
     if (!clicked && !popupsOk(tab)) { holdPopup(tab, url); return { action: "deny" }; }
-    // a link Shift+clicked ("new-window" with no features): a new Rove window with it, as in
+    if (!opensAt(url)) return { action: "deny" }; // not our pages (rove://)
+    // Shift held ("new-window" with no features): a new Rove window with it, as in
     // Chrome — private from a private window, in the same private session
-    if (disposition === "new-window" && !features) {
-      if (webby(url)) createWindow({ priv: !!tab.w?.private, urls: [url] });
-      return { action: "deny" };
-    }
-    // a sign-in window (window.open with a size) stays a real popup: its page
-    // talks back to the opener. Not to our pages (rove://)
-    if (!opensAt(url)) return { action: "deny" };
+    if (disposition === "new-window" && !features) return asTab(wc.session, (page) => createWindow({ priv: !!tab.w?.private, urls: [url], page }));
+    // a sign-in window (window.open with a size) stays a real popup
     if (disposition === "new-window") return asPopup(wc.session, features, tab.w?.win);
     return asTab(wc.session, (page) => within(tab.w, () => newTab(url, { background: disposition === "background-tab", from: tab, page })));
   });
@@ -3052,7 +3048,7 @@ function popupGoing(child, url, tab = null, by = tab && topOrigin(tab)) {
     // front, as Chrome does — not another bare window
     const kind = (w) => !!w && !w.gone && !!w.private === priv;
     const home = live ? tab.w : [priv ? cur : lastNormal].find(kind) || windows.find(kind);
-    if (disposition === "new-window" || !home) { if (webby(to)) createWindow({ priv, urls: [to] }); return { action: "deny" }; }
+    if (disposition === "new-window" || !home) return asTab(wc.session, (page) => createWindow({ priv, urls: [to], page }));
     return asTab(wc.session, (page) => within(home, () => {
       newTab(to, { background: disposition === "background-tab", from: live ? tab : null, page });
       if (disposition !== "background-tab") home.win?.focus();
@@ -3283,7 +3279,7 @@ function askExtension({ name, allSites, wontBlock, wc }) {
 
 // ---- windows ------------------------------------------------------------------------
 // priv: a private window; restore: one of the last run's windows ({ urls, ..., bounds });
-// urls: its first tabs; tab: a tab taken from another window; at: where the pointer let go of it
+// urls: its first tabs (page: the first one's, what a page opened: asTab); tab: a tab taken from another window; at: where the pointer let go of it
 const OVERLAY_PAGE = "rove://ui/overlay.html";
 // a new object each time: Electron notes the page made on it, and the next window given the same one got that page
 const ourPage = () => ({ preload: join(__dirname, "preload.cjs"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, additionalArguments: ["--js-flags=--expose-gc"] }); // gc: ui.js sweepWhenStill()
@@ -3312,7 +3308,7 @@ function overlayView(w, webContents) {
   });
   return wc;
 }
-function createWindow({ priv = false, restore = null, urls = [], tab = null, at = null } = {}) {
+function createWindow({ priv = false, restore = null, urls = [], page = null, tab = null, at = null } = {}) {
   store();
   const from = cur && !cur.gone ? cur.win : null;
   const saved = restore?.bounds || (windows.length ? null : load("window.json", null));
@@ -3377,7 +3373,7 @@ function createWindow({ priv = false, restore = null, urls = [], tab = null, at 
     select(tabs[front]);
   } else {
     const first = urls.length ? urls : [HOME_PAGE];
-    first.forEach((u, i) => newTab(u, { background: i > 0 }));
+    first.forEach((u, i) => newTab(u, { background: i > 0, page: i ? null : page }));
   }
   if (!priv) lastNormal = w;
 

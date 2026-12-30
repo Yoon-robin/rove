@@ -127,6 +127,12 @@ try {
     { // an old copy from before anything was deleted
       const f = join(c.dir, "rove", readdirSync(join(c.dir, "rove")).find((x) => /\.history\.sealed$/.test(x))); C.list = [v(9, Date.now())]; await all(C, A); const old = readFileSync(f); A.forget(9); await wait(2300); await A.turn(); writeFileSync(f, old); await all(A, C);
       check("a server's copy from before any deletion: told again", C.sees() === "" && A.sees() === "", { A: A.sees(), C: C.sees() }); }
+    { // everything deleted while an answer with the others' is on its way
+      C.list = [v(10, Date.now())]; await all(C); let open; A.late = new Promise((r) => { open = r; }); A.start(); A.t.again(); await wait(150); A.wipe(); A.down = true; open(); A.late = null; await A.turn(); A.files.flush();
+      check("everything deleted while an answer was on its way: it does not bring the others' back", A.sees() === "" && !/example\/10/.test(A.disk()), A.sees()); A.down = false; await all(A, C); }
+    { // everything deleted in the account under another vault's key
+      C.list = [v(11, Date.now())]; await all(C, A); const had = A.sees(); C.root = randomBytes(64); C.t.vaultOpened(); await C.turn(); await C.t.start(); await C.turn(); await wait(5); C.wipe(); C.list = [v(12, Date.now() + 5)]; await wait(2300); await C.turn(); await all(C);
+      A.start(); A.t.again(); await A.turn(); A.files.flush(); check("everything deleted under another vault's key: the others' go from here too, at once", had === "11" && A.t.state(A.meta).need === "other" && A.sees() === "" && !/example/.test(A.disk()), { had, A: A.sees(), need: A.t.state(A.meta).need }); }
     // deleted while away, and the vault got a new key before it was told
     C.list = [v(8, Date.now())]; await all(C, A); A.down = true; A.forget(8); const root = randomBytes(64); A.root = B.root = C.root = E.root = root; A.t.vaultOpened(); A.down = false; await all(A); if (A.t.state(A.meta).need === "other") await A.t.start(); await all(C, A);
     check("a new key for the vault meanwhile: still told", C.sees() === "" && A.sees() === "", { A: A.sees(), C: C.sees(), need: A.t.state(A.meta).need });

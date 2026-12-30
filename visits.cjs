@@ -42,8 +42,8 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
   const markOf = (url) => createHmac("sha256", box.key).update(url).digest("base64url").slice(0, 22);
   const mark = (url, when) => { const m = markOf(url); if (when > (kept.gone[m] || 0)) { kept.gone[m] = when; kept.owes = true; } };
   const isGone = (v, gone = kept.gone) => { let m = marks.get(v); if (!m) marks.set(v, (m = markOf(v.url))); return v.at <= (gone[m] || 0); };
-  // those that nobody deleted
-  function living(list) { const any = Object.keys(kept.gone).length > 0; return list.filter((v) => v.at > kept.wiped && !(any && isGone(v))); }
+  // those that nobody deleted (wipe: an answer on its way when it was pressed still has them)
+  function living(list) { const any = Object.keys(kept.gone).length > 0, from = Math.max(kept.wiped, kept.wipe); return list.filter((v) => v.at > from && !(any && isGone(v))); }
 
   // (another key: nothing there can be read with it, but when everything went, and what is still to be said, stays)
   function open({ device, kid = "" }) {
@@ -88,7 +88,7 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
       if (kept.joined) own.keep((v) => v.at > body.wiped);
       fresh = true;
     }
-    if (body.other) return true;
+    if (body.other) { if (fresh) { gather(); write(); } return true; }
     if (body.gone) {
       const said = unseal(body.gone, box.key, about(account, "gone", "")), add = {};
       for (const [m, when] of Object.entries(said)) if (when > (kept.gone[m] || 0)) add[m] = Math.min(when, Date.now());

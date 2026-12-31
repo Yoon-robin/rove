@@ -6,9 +6,9 @@
 //
 // Only the normal session (persist:rove): Electron has no extensions in an
 // in-memory one, so a private window has none (as Chrome's default).
-// Pages of that session get the two libraries' preloads (the chrome.* API
-// inside extension pages and content scripts, the web store's install API on
-// chromewebstore.google.com only).
+// Pages of that session get two preloads: chrome.* for the extensions' own pages
+// and workers (extension.preload.cjs, with extension-api.cjs behind it), and the
+// web store's install API (on chromewebstore.google.com only).
 //
 // Electron's own webRequest (our ad blocking, blocker.cjs) takes the place of
 // an extension's chrome.webRequest, and declarativeNetRequest is not there:
@@ -18,6 +18,7 @@ const { app, nativeImage, session, webContents } = require("electron");
 const { existsSync, readdirSync, readFileSync } = require("node:fs");
 const { isAbsolute, join, relative } = require("node:path");
 const { ElectronChromeExtensions } = require("electron-chrome-extensions");
+const extensionApi = require("./extension-api.cjs");
 const webStore = require("electron-chrome-web-store");
 
 const STORE = "https://chromewebstore.google.com/";
@@ -38,10 +39,14 @@ const onStore = (url) => { try { return new URL(url).origin === new URL(STORE).o
 // actionsPreload: the file that gives our toolbar <browser-action-list>;
 // off: { id: { name, version, path } } the ones turned off (kept installed, not loaded, as Chrome's
 // and Brave's switch on brave://extensions), saveOff(off) keeps it;
+// kept: extensions.json as it was read, or null (an older Rove had none): { toMove, menus } (extension-api.cjs) and
+// seen: { id: the version last told it is installed, null: here before Rove told any }, keep(kept) saves it;
 // folders: [path] the unpacked ones loaded from a folder (Brave's and Chrome's 압축해제된 확장 프로그램
 // 로드), saveFolders(folders) keeps them — loaded at each start from there, never deleted from disk
-function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff = () => {}, folders = [], saveFolders = () => {} }) {
-  const api = new ElectronChromeExtensions({ session: ses, ...impl });
+function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff = () => {}, folders = [], saveFolders = () => {}, kept: was = null, keep = () => {} }) {
+  const sx = ses.extensions || ses;
+  const kept = { toMove: [], menus: {}, seen: {}, ...was }, { seen } = kept;
+  const { api, eventFor, press } = extensionApi.start({ ses, preload: join(__dirname, "extension.preload.cjs"), impl, kept, keep: () => keep(kept) });
   // the toolbar (our own screen, the default session) shows the icons through crx://
   ElectronChromeExtensions.handleCRXProtocol(session.defaultSession);
   session.defaultSession.registerPreloadScript({ id: "rove-actions", type: "frame", filePath: actionsPreload });
@@ -53,6 +58,7 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
   router.sendEvent = (...event) => { held.push(structuredClone(event)); }; // as it was then: main.cjs assignTabDetails
   // workers: [{ id, up }]
   const tellHeld = (workers) => {
+    started = true;
     const waits = new Map(workers.map(({ id }) => [id, held.filter(([to]) => !to || to === id)]));
     // meanwhile what is new goes after what is kept, and to the others at once
     router.sendEvent = !waits.size ? told : (to, name, ...args) => {
@@ -60,33 +66,38 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
       const others = new Set((router.listeners.get(name) || []).map((l) => l.extensionId));
       for (const id of others) if ((!to || to === id) && !waits.has(id)) told(id, name, ...args);
     };
-    for (const { id, up } of workers) up.then(() => wait(LISTENS)).then(() => {
+    for (const { id, up } of workers) up.then((ok) => wait(LISTENS).then(() => ok)).then((ok) => {
+      if (ok) installed(id, ok);
+      told(id, "runtime.onStartup");
       const kept = waits.get(id);
       waits.delete(id);
       if (!waits.size) router.sendEvent = told;
       for (const [, name, ...args] of kept) told(id, name, ...args);
     });
   };
+  // chrome.runtime.onInstalled, once for each version: most make their menus and first settings there. One an older Rove
+  // had is told as if it were brought up to the version it is (no welcome page, which goes with "install")
+  let started = false;
+  const old = (id) => { if (!was && !(id in seen)) { seen[id] = null; kept.toMove.push(id); } };
+  // version: the one whose worker came up (an update may have taken its place since)
+  const installed = (id, version) => {
+    const ext = sx.getExtension(id), before = seen[id];
+    if (!ext || ext.version !== version || before === version) return;
+    seen[id] = ext.version;
+    keep(kept);
+    told(id, "runtime.onInstalled", before === undefined ? { reason: "install" } : { reason: "update", previousVersion: before ?? ext.version });
+  };
   // Chrome puts a worker to sleep 30 s after the last it was told. Electron does not count what the library tells it:
   // one whose button was pressed 29 s after it came up went a second later, its work half done
   const told = (to, name, ...args) => {
-    Object.getPrototypeOf(router).sendEvent.call(router, to, name, ...args);
-    for (const l of router.listeners.get(name) || []) if (l.type === "service-worker" && (!to || to === l.extensionId)) {
-      ses.serviceWorkers.startWorkerForScope(`chrome-extension://${l.extensionId}/`).then((worker) => worker.startTask().end()).catch(() => {}); // (one that does not come up: the library has said so)
+    const all = router.listeners.get(name) || [];
+    for (const id of new Set(all.map((l) => l.extensionId))) {
+      const theirs = (!to || to === id) && eventFor(id, name, args); // as much as it may know
+      if (!theirs) continue;
+      Object.getPrototypeOf(router).sendEvent.call(router, id, name, ...theirs);
+      if (all.some((l) => l.type === "service-worker" && l.extensionId === id)) ses.serviceWorkers.startWorkerForScope(`chrome-extension://${id}/`).then((worker) => worker.startTask().end()).catch(() => {}); // (one that does not come up: the library has said so)
     }
   };
-
-  // the library looks past these two: an extension's popup was told of the tab last chosen in any window. The current
-  // window is the one the page asking is in; a popup's and a worker's, the window last used
-  const { ctx } = api, query = api.api.tabs.query.bind(api.api.tabs), create = api.api.tabs.create.bind(api.api.tabs);
-  router.handle("tabs.create", (event, details) => create(event, { ...details, by: event.extension.id })); // (whose popup shuts: main.cjs createTab)
-  router.handle("tabs.query", (event, { currentWindow, lastFocusedWindow, ...info } = {}) => {
-    const last = ctx.store.lastFocusedWindowId, own = ctx.store.tabToWindow.get(event.sender)?.id ?? last;
-    if (info.windowId === -2 /* chrome.windows.WINDOW_ID_CURRENT */) info.windowId = own;
-    return query(event, info)
-      .filter((t) => (currentWindow == null || currentWindow === (t.windowId === own)) && (lastFocusedWindow == null || lastFocusedWindow === (t.windowId === last)))
-      .sort((a, b) => a.windowId - b.windowId || a.index - b.index);
-  });
 
   // the library would load every installed one and look for updates before that (then none for
   // 5 hours): Rove loads the ones not turned off, then looks
@@ -101,6 +112,11 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
       return { action: yes ? "allow" : "deny" };
     },
   }).then(async () => {
+    if (!was) { // all there are, those that do not load this time too
+      let ids = []; try { ids = readdirSync(dir); } catch { /* none yet */ }
+      [...ids, ...Object.keys(off)].forEach(old);
+      keep(kept);
+    }
     const workers = [...await loadInstalled(ses, dir, off, log), ...await loadFolders(ses, folders, off, log)];
     log(`확장 프로그램 ${exts().length}개${Object.keys(off).length ? `, 꺼 둔 것 ${Object.keys(off).length}개` : ""}`);
     tellHeld(workers);
@@ -108,12 +124,15 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
     Promise.race([Promise.all(workers.map((w) => w.up)), wait(3000)]).then(() => keepUpdated(ses, dir, log));
   }).catch((e) => { tellHeld([]); log(`확장 프로그램을 못 불러옴: ${e.message}`); });
 
-  const sx = ses.extensions || ses;
   const exts = () => sx.getAllExtensions();
   const same = (a, b) => a.toLowerCase() === b.toLowerCase();
   const fromFolder = (path) => folders.some((f) => same(f, path));
-  // added again from the web store while off: it is on
-  sx.on("extension-loaded", (_e, ext) => { if (off[ext.id]) { delete off[ext.id]; saveOff(off); } });
+  sx.on("extension-loaded", (_e, ext) => {
+    if (off[ext.id]) { delete off[ext.id]; saveOff(off); } // added again from the web store while off: it is on
+    if (started) wake(ses, ext).then((ok) => ok && wait(LISTENS).then(() => installed(ext.id, ok)));
+    else old(ext.id); // before its first page: that one looks whether there is something to move
+  });
+  const forget = (id) => { for (const all of [seen, kept.menus]) delete all[id]; kept.toMove = kept.toMove.filter((x) => x !== id); keep(kept); };
   const watched = new WeakSet();
   const noSwitch = (wc) => {
     if (watched.has(wc)) return;
@@ -121,12 +140,18 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
     wc.on("dom-ready", () => { if (onStore(wc.getURL())) wc.insertCSS(NO_SWITCH).catch(() => {}); });
   };
   return {
-    ready,
+    ready, router,
     // a page's view: told to the extensions as a tab of `bw` (a private one is not theirs)
     add(wc, bw) { if (wc.session === ses && !wc.isDestroyed()) { api.addTab(wc, bw); noSwitch(wc); } },
     select(wc) { if (wc.session === ses && !wc.isDestroyed()) api.selectTab(wc); },
     // moved to another window: chrome.tabs sees it go and come (impl.removeTab is told not to close it)
     moved(wc, bw) { if (wc.session !== ses || wc.isDestroyed()) return; api.removeTab(wc); api.addTab(wc, bw); },
+    // put elsewhere in its strip, or pinned
+    placed(wc, bw, from, to) {
+      if (wc.session !== ses || wc.isDestroyed()) return;
+      if (from !== to) router.broadcastEvent("tabs.onMoved", wc.id, { windowId: bw.id, fromIndex: from, toIndex: to });
+      wc.emit("tab-updated");
+    },
     menu(wc, params) { return wc.session === ses ? api.getContextMenuItems(wc, params) : []; },
     list() {
       const on = exts().map((e) => ({ id: e.id, name: e.name, version: e.version, icon: icon(e), options: optionsOf(e), on: true, folder: fromFolder(e.path) }));
@@ -142,10 +167,7 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
         saveOff(off);
         sx.removeExtension(id);
       } else if (yes && !e && off[id]) {
-        const { path } = off[id];
-        delete off[id];
-        saveOff(off);
-        await wake(ses, await sx.loadExtension(path));
+        await wake(ses, await sx.loadExtension(off[id].path)); // (it is taken off the list as it loads; one that cannot be stays there)
       } else return false;
       log(`확장 프로그램 ${yes ? "켬" : "끔"}: ${id}`);
       return true;
@@ -170,11 +192,13 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
         folders.splice(folders.findIndex((f) => same(f, path)), 1);
         saveFolders(folders);
         if (off[id]) { delete off[id]; saveOff(off); }
+        forget(id);
         log(`확장 프로그램 뺌(폴더는 그대로): ${id}`);
         return true;
       }
       await webStore.uninstallExtension(id, { session: ses, extensionsPath: dir });
       if (off[id]) { delete off[id]; saveOff(off); }
+      forget(id);
       log(`확장 프로그램 지움: ${id}`);
       return true;
     },
@@ -189,7 +213,7 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
         for (const [name, c] of Object.entries(e.manifest.commands || {})) {
           if (!keyIs(c?.suggested_key, input)) continue;
           if (ACTION.has(name)) return { action: e.id };
-          return { run: () => api.ctx.router.sendEvent(e.id, "commands.onCommand", name, api.api.tabs.getTabDetails(wc)) };
+          return { run: () => { press(e.id, wc); router.sendEvent(e.id, "commands.onCommand", name, api.api.tabs.getTabDetails(wc)); } };
         }
       }
       return null;
@@ -213,7 +237,7 @@ async function loadInstalled(ses, dir, off, log = () => {}) {
     let stop;
     const loaded = new Promise((done) => { stop = (_e, ext) => { if (ext.id === id) done(); }; sx.on("extension-loaded", stop); });
     const worker = webStore.loadAllExtensions(ses, join(dir, id)).catch((e) => log(`확장 프로그램을 못 불러옴: ${id} (${e.message})`));
-    workers.push({ id, up: worker });
+    workers.push({ id, up: worker.then(() => wake(ses, sx.getExtension(id))) });
     await Promise.race([loaded, worker]); // a broken one never loads: the loader is done with it
     sx.removeListener("extension-loaded", stop);
   }
@@ -230,9 +254,16 @@ async function loadFolders(ses, folders, off, log) {
   }
   return workers;
 }
-// a loaded MV3 extension's worker, as at start (it would wait for an event otherwise)
+// a loaded MV3 extension's worker, as at start (it would wait for an event otherwise). One just installed is not known
+// to Chromium yet for a moment, and cannot be started: asked again. → its version once Rove has its listeners, or null when it did not come up
 async function wake(ses, ext) {
-  if (ext?.manifest.manifest_version === 3 && ext.manifest.background?.service_worker) await ses.serviceWorkers.startWorkerForScope(`chrome-extension://${ext.id}`).catch(() => {});
+  if (ext?.manifest.manifest_version !== 3 || !ext.manifest.background?.service_worker) return ext?.version ?? null;
+  for (let i = 0; i < 30; i++) {
+    const worker = await ses.serviceWorkers.startWorkerForScope(`chrome-extension://${ext.id}`).catch(() => null);
+    if (worker) { await Promise.race([new Promise((heard) => { worker.ipc.once("rove-heard", heard); worker.send("rove-heard?"); }), wait(3000)]); return ext.version; }
+    await wait(100);
+  }
+  return null;
 }
 // the library's own updater (5 hours apart, and when a window comes up), after the load
 function keepUpdated(ses, dir, log) {

@@ -885,6 +885,7 @@ function moveTab(tab, to) {
     else if (tab.group && l?.group !== tab.group && r?.group !== tab.group) tab.group = null;
   }
   cluster();
+  exts?.placed(tab.view.webContents, win, from, tabs.indexOf(tab));
   tell();
 }
 let fullTab = null;
@@ -894,10 +895,11 @@ function pin(tab) {
   if (!tab) return;
   tab.pinned = !tab.pinned;
   if (tab.pinned) tab.group = null;
-  const pins = tabs.filter((t) => t.pinned && t !== tab).length;
-  tabs.splice(tabs.indexOf(tab), 1);
+  const pins = tabs.filter((t) => t.pinned && t !== tab).length, from = tabs.indexOf(tab);
+  tabs.splice(from, 1);
   tabs.splice(pins, 0, tab); // the last pinned, or the first not
   cluster();
+  exts?.placed(tab.view.webContents, win, from, tabs.indexOf(tab));
   tell();
 }
 
@@ -3262,19 +3264,36 @@ function startExtensions(ses) {
   const actions = join(__dirname, "actions.preload.cjs");
   if (!app.isPackaged) require("./tools/actions-preload.cjs").refresh(actions); // a release has it built in
   const normal = (w) => w && !w.gone && !w.private;
+  const own = (wc) => { const t = tabOf(wc); if (!t || t.w.gone) throw new Error("Tabs can only be edited in normal windows."); return t; };
   const windowFor = (id) => windows.find((w) => normal(w) && w.win.id === id) || (normal(lastNormal) ? lastNormal : windows.find(normal));
   return require("./extensions.cjs").start({
     ses, dir: join(home, "Extensions"), actionsPreload: actions, log, confirm: askExtension,
     off: { ...settings.extOff }, saveOff(off) { settings.extOff = { ...off }; save("settings.json", settings); },
     folders: [...(settings.extFolders || [])].filter((p) => typeof p === "string"), saveFolders(f) { settings.extFolders = [...f]; save("settings.json", settings); },
+    kept: load("extensions.json", null), keep(k) { save("extensions.json", k); },
     impl: {
+      home: HOME_PAGE,
+      isPopup: (bw) => extPopups.has(bw),
+      copyTab(wc) { const t = own(wc); return within(t.w, () => [newTab(t.failed || t.url, { after: t, asked: false }).view.webContents, win]); },
+      pinTab(wc, yes) { const t = own(wc); if (!!t.pinned !== yes) within(t.w, () => pin(t)); },
+      sleepTab(wc) { const t = own(wc); return within(t.w, () => sleepTab(t)); },
+      moveTab(wc, bw, index) {
+        const t = own(wc), from = t.w, to = windows.find((w) => normal(w) && w.win === bw);
+        if (!to) throw new Error("Tabs can only be moved to and from normal windows.");
+        if (to === from) return within(from, () => moveTab(t, index < 0 ? tabs.length : index));
+        if (!takeTab(t)) return;
+        atOnce(() => putTab(t, to, index < 0 ? null : index));
+        if (!from.tabs.length) from.win.close();
+      },
+      tabWindow(wc) { const t = own(wc); return t.w.tabs.length === 1 ? t.w.win : takeTab(t) && createWindow({ tab: t }).win; },
+      privateWindow(urls) { createWindow({ priv: true, urls }); },
       createTab(details) {
         const w = windowFor(details.windowId);
         if (!w) { const n = createWindow({ urls: [details.url || HOME_PAGE] }); return [n.tabs[0].view.webContents, n.win]; }
-        const pop = BrowserWindow.getFocusedWindow(), own = pop?.getParentWindow() === w.win && pop.webContents.getURL().startsWith(`chrome-extension://${details.by}/`);
+        const pop = BrowserWindow.getFocusedWindow(), theirs = pop?.getParentWindow() === w.win && pop.webContents.getURL().startsWith(`chrome-extension://${details.by}/`);
         const t = within(w, () => newTab(details.url || HOME_PAGE, { background: details.active === false, asked: false, at: details.index, pinned: details.pinned }));
         // from its popup: that shuts, as in Chrome, and the page has the keys
-        if (details.active !== false && own) { w.win.focus(); within(w, focusTab); }
+        if (details.active !== false && theirs) { w.win.focus(); within(w, focusTab); }
         return [t.view.webContents, w.win];
       },
       // told back of our own select() too: that one is in front already

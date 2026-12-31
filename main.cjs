@@ -57,7 +57,7 @@
 const { getDomain, parse: parseHost } = require("tldts");
 const { app, BrowserWindow, WebContentsView, Menu, clipboard, desktopCapturer, dialog, ipcMain, net, powerMonitor, protocol, safeStorage, screen, session, shell, webContents } = require("electron");
 const { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } = require("node:fs");
-const { copyFile, stat } = require("node:fs/promises");
+const { copyFile, stat, unlink } = require("node:fs/promises");
 const { join, normalize, sep, parse, resolve, relative } = require("node:path");
 const { pathToFileURL } = require("node:url");
 
@@ -181,10 +181,11 @@ let askClose = TEST ? null : (bw, n) => dialog.showMessageBox(bw, {
 }).then((r) => r.response === 0);
 // Rove ending with files still coming down (the last window closed, ≡ 다시 켜서 새 버전으로) is asked about
 // first, as Chrome and Brave ask (Browser::OkToCloseWithInProgressDownloads): each one stops, and the next
-// start can only get it again from the start. again: for the relaunch. Tests give their own.
+// start goes on with it (keepParts), or gets it again from the start. again: for the relaunch. Tests give their own.
 let askQuit = TEST ? null : (bw, n, again) => dialog.showMessageBox(bw, {
   type: "question", message: `받는 중인 파일이 ${n}개 있어요. ${again ? "다시 켤까요?" : "Rove를 끌까요?"}`,
-  detail: "지금 끄면 받던 파일은 멈추고, 다음에 처음부터 다시 받아야 해요.",
+  detail: downloads.every((d) => d.state !== "progressing" || canRest(d)) ? "지금 끄면 받던 파일은 멈추고, 다음에 이어 받을 수 있어요."
+    : "지금 끄면 받던 파일은 멈추고, 이어 받을 수 없는 파일은 다음에 처음부터 다시 받아야 해요.",
   buttons: [again ? "다시 켜기" : "끄기", "계속 받기"], defaultId: 1, cancelId: 1, noLink: true,
 }).then((r) => r.response === 0);
 const going = () => downloads.filter((d) => d.state === "progressing").length;
@@ -261,7 +262,7 @@ function snapshot() {
     askWhere: !!settings.askWhere,
     // resumable: stopped (the network went), what came down is kept and it can go on from there
     downloads: downloads.filter(mineKind).slice(-30).map((d) => (d.state === "completed" && filesGone.has(d.id) ? { ...plain(d), gone: true }
-      : d.state === "interrupted" && d.item?.canResume() ? { ...plain(d), resumable: true }
+      : d.state === "interrupted" && (d.item ? d.item.canResume() : d.rest && !filesGone.has(d.id)) ? { ...plain(d), resumable: true }
       : d.item ? { ...plain(d), paused: d.item.isPaused(), speed: d.item.getCurrentBytesPerSecond() } : plain(d))),
     full: !!(win?.isFullScreen() && fullTab),
     version: mine?.version || app.getVersion(),
@@ -1825,6 +1826,11 @@ function messages() {
     if (d.state === "interrupted" && d.item?.canResume()) { d.item.resume(); return; }
     const ses = d.private ? privateSes : rove();
     if (!ses) return;
+    if (d.state === "interrupted" && d.rest && !d.item && !filesGone.has(d.id)) {
+      d.state = "progressing"; // pressed twice: once
+      try { ses.createInterruptedDownload(d.rest); return; } catch (e) { d.state = "interrupted"; log(`받던 것을 못 이음: ${e.message}`); }
+    }
+    if (d.rest && !d.item) unlink(d.rest.path).catch(() => { /* gone */ });
     d.item?.cancel(); // a stopped one Chromium still holds that cannot go on: let it go, not two of one file
     downloads = downloads.filter((x) => x !== d);
     saveDownloads();
@@ -1834,7 +1840,13 @@ function messages() {
   on("rove:download-cancel", (id) => { const d = downloads.find((x) => x.id === id); d?.item?.cancel(); });
   on("rove:download-pause", (id, yes) => { const d = downloads.find((x) => x.id === id); if (d?.state !== "progressing" || !d.item) return; if (yes) d.item.pause(); else d.item.resume(); tell(); });
   on("rove:download-dir", () => pickDownloadDir());
-  on("rove:downloads-clear", () => { downloads = downloads.filter((d) => d.state === "progressing" || !mineKind(d)); saveDownloads(); tell(); });
+  on("rove:downloads-clear", () => {
+    const left = downloads.filter((d) => d.state === "progressing" || !mineKind(d));
+    const cleared = downloads.filter((d) => !left.includes(d));
+    downloads = left;
+    for (const d of cleared) if (d.item) d.item.cancel(); else if (d.rest) unlink(d.rest.path).catch(() => { /* gone */ });
+    saveDownloads(); tell();
+  });
   on("rove:keys", (input) => keys(input || {}));
   on("rove:answer", (id, yes, keep) => answer(Number(id), !!yes, keep !== false));
   handle("rove:sites", () => Object.entries(gr()).map(([origin, g]) => ({ origin, host: hostOf(origin) || origin, ...g })).concat([...new Set([...settings.allow, ...(cur?.private ? privSites.allow : [])])].map((h) => ({ origin: "", host: h, ads: false }))));
@@ -2004,14 +2016,14 @@ const downloadDir = () => {
 // share that is off blocks a look for about 20 s (again every ~50 s), and that was the whole of Rove
 // frozen. These are looked at off the main thread when the downloads drawer opens, and kept.
 let dirOk = true; // the picked folder is there (until a look says not)
-let filesGone = new Set(); // ids of finished downloads whose file was deleted or moved away
+let filesGone = new Set(); // ids of finished downloads whose file was deleted or moved away, and of stopped ones whose part was
 const there = (p, dir = false) => stat(p).then((s) => (dir ? s.isDirectory() : true), () => false);
 let checking = null;
 function checkFiles() {
   checking ??= (async () => {
-    const done = downloads.filter((d) => d.state === "completed");
+    const done = downloads.filter((d) => d.state === "completed" || (d.rest && !d.item));
     const [ok, gone] = await Promise.all([settings.downloadDir ? there(settings.downloadDir, true) : true,
-      Promise.all(done.map((d) => there(d.path))).then((r) => new Set(done.filter((_, i) => !r[i]).map((d) => d.id)))]);
+      Promise.all(done.map((d) => there(d.state === "completed" ? d.path : d.rest.path))).then((r) => new Set(done.filter((_, i) => !r[i]).map((d) => d.id)))]);
     const changed = ok !== dirOk || gone.size !== filesGone.size || [...gone].some((id) => !filesGone.has(id));
     dirOk = ok;
     filesGone = gone;
@@ -2044,11 +2056,13 @@ const RUNS = { program: /\.(exe|msi|msix|msixbundle|appx|appxbundle|appinstaller
 const runs = (name) => Object.keys(RUNS).find((k) => RUNS[k].test(name)) || null;
 const HELD_PART = /^Unconfirmed \d+\.rovepart$/; // 매번 묻기's part in the download folder (Chromium may add .crdownload while it comes)
 // another drive takes no rename: the copy runs off the main thread, so a big file picked onto a second
-// disk or a stick does not hold every window still while it goes over (half a copy is not left there)
+// disk or a stick does not hold every window still while it goes over. Under a name of its own until it is
+// all there: no half is left, and a file it was to take the place of stays when it cannot be copied
 async function move(from, to) {
   try { return renameSync(from, to); } catch { /* another drive */ }
-  try { await copyFile(from, to); } catch (e) { try { unlinkSync(to); } catch { /* none */ } throw e; }
-  unlinkSync(from);
+  const part = join(parse(to).dir, `Unconfirmed ${crypto.randomUUID().slice(0, 8)}.rovepart`);
+  try { await copyFile(from, part); renameSync(part, to); } catch (e) { rmSync(part, { force: true }); throw e; }
+  try { unlinkSync(from); } catch (e) { log(`옮긴 뒤 남은 것을 못 지움: ${e.code}`); } // it is where it goes
 }
 // Windows' mark on a file from the internet (what SmartScreen and Office look at). The mark goes
 // wherever the file goes, so as in Brave it names only the site, not the full address (a signed
@@ -2059,6 +2073,8 @@ function markWeb(path, url, priv) {
 }
 function downloadsTo(ses, priv = false) {
   ses.on("will-download", (e, item, wc) => {
+    const rested = downloads.find((x) => x.rest && !x.item && x.rest.path === item.getSavePath());
+    if (rested) { Object.assign(rested, { item, held: rested.rest.path, keep: true, state: "progressing" }); follow(rested); item.resume(); tell(); return; }
     const from = tabOf(wc);
     if (from) use(from.w);
     const to = downloadDir();
@@ -2084,21 +2100,54 @@ function downloadsTo(ses, priv = false) {
     downloads.push(d);
     if (where) chooseWhere(d);
     if (wc) setImmediate(() => leaveEmpty(wc));
-    item.on("updated", (ev, state) => { d.received = item.getReceivedBytes(); d.total = item.getTotalBytes(); d.state = state === "interrupted" ? "interrupted" : "progressing"; tell(); });
-    item.once("done", (ev, state) => {
-      d.received = item.getReceivedBytes();
-      delete d.item;
-      d.done = state;
-      if (!d.held) finish(d, state);
-      else if (state !== "completed") { d.asking = false; asks = asks.filter((a) => a.d !== d); finish(d, state); everywhere(layout); }
-      else if (d.keep !== undefined && !d.choosing) settle(d);
-      // else: it waits for the answer
-      tell();
-    });
+    follow(d);
     everywhere(layout); // a program waiting is asked about in every window
     tell();
   });
 }
+// how far it is, and what is done with it once it is all here
+function follow(d) {
+  const { item } = d;
+  item.on("updated", (ev, state) => { d.received = item.getReceivedBytes(); d.total = item.getTotalBytes(); d.state = state === "interrupted" ? "interrupted" : "progressing"; tell(); });
+  item.once("done", (ev, state) => {
+    if (ending) return; // Chromium drops what is still coming when Rove ends: keepParts() was before it
+    d.received = item.getReceivedBytes();
+    delete d.item;
+    d.done = state;
+    if (!d.held) finish(d, state);
+    else if (state !== "completed") { d.asking = false; asks = asks.filter((a) => a.d !== d); finish(d, state); everywhere(layout); }
+    else if (d.keep !== undefined && !d.choosing) settle(d);
+    // else: it waits for the answer
+    tell();
+  });
+}
+// ---- one still coming when Rove ends ----
+// Chromium throws away what came of it. So at the last moment that gets a name Chromium does not know, and downloads.json
+// says how far it was and what the server said of it. 이어 받기 at the next start goes on from there: Chromium asks for the
+// rest only of the same file (If-Range), one changed there since comes whole. Not a private window's, nor a program or a
+// place still asked about: those go here, as Chromium does not always get to them and a half would stay under the file's name
+const canRest = (d) => !!d.item && !d.private && !d.asking && !d.choosing && webby(d.url) && (/^"/.test(d.item.getETag()) || !!d.item.getLastModifiedTime())
+  && d.item.getReceivedBytes() > 0 && d.item.getReceivedBytes() < d.item.getTotalBytes(); // of unknown length: Electron takes none
+let ending = false;
+function keepParts() {
+  if (ending) return;
+  ending = true;
+  for (const d of downloads.filter((x) => x.item)) {
+    const { item } = d, from = item.getSavePath();
+    if (!from) continue;
+    const path = join(parse(from).dir, `Unconfirmed ${d.id}-${crypto.randomUUID().slice(0, 8)}.rovepart`); // no other has it: another Rove may use this folder, and this one may have gone on from a part already
+    try {
+      item.pause();
+      const offset = item.getReceivedBytes();
+      if (!canRest(d)) { delete d.rest; rmSync(from, { force: true }); continue; }
+      renameSync(from, path);
+      d.received = offset;
+      d.rest = { path, offset, urlChain: item.getURLChain(), length: item.getTotalBytes(), lastModified: item.getLastModifiedTime(), eTag: item.getETag(), startTime: item.getStartTime() };
+    } catch (e) { log(`받던 것을 못 남김: ${e.code || e.message}`); }
+  }
+  saveDownloads(true);
+}
+app.on("will-quit", keepParts);
 // opened for a file alone, a tab or a small window has nothing to show: it goes, as in Chrome
 async function leaveEmpty(wc) {
   if (wc.isDestroyed() || !wc.navigationHistory.getAllEntries().every((e) => BLANK.test(e.url))) return;
@@ -2113,6 +2162,7 @@ async function leaveEmpty(wc) {
 }
 function finish(d, state) {
   d.state = state;
+  delete d.rest;
   if (state === "completed") markWeb(d.path, d.url, d.private);
   if (d.private && !privateSes) downloads = downloads.filter((x) => x !== d); // its private windows are all closed
   saveDownloads();
@@ -2120,7 +2170,7 @@ function finish(d, state) {
 // a private window's downloads are listed in private windows only, a normal one's in normal ones (in Chrome
 // and Brave each kind of window has its own list)
 const mineKind = (d) => !!d.private === !!cur?.private;
-const saveDownloads = (now) => save("downloads.json", downloads.filter((d) => !d.private).map(plain), now);
+const saveDownloads = (now) => save("downloads.json", downloads.filter((d) => !d.private).map((d) => ({ ...plain(d), ...(d.rest && { rest: d.rest }) })), now);
 // the answer and the file are both there
 async function settle(d) {
   if (d.settling) return;
@@ -2128,7 +2178,7 @@ async function settle(d) {
   if (d.keep) {
     if (!d.picked && existsSync(d.path)) d.path = freePath(parse(d.path).dir, d.name); // taken while it waited
     d.name = parse(d.path).base;
-    try { await move(d.held, d.path); finish(d, "completed"); } catch { finish(d, "interrupted"); }
+    try { await move(d.held, d.path); finish(d, "completed"); } catch { try { unlinkSync(d.held); } catch { /* gone */ } finish(d, "interrupted"); }
   } else {
     try { unlinkSync(d.held); } catch { /* gone */ }
     finish(d, "cancelled");
@@ -3168,9 +3218,11 @@ app.whenReady().then(async () => {
   try { exts = startExtensions(ses); } catch (e) { log(`확장 프로그램 못 켬: ${e.message}`); exts = null; }
   // the installed ones in before the first pages load, so their content scripts are in them (3 s at most)
   if (exts) await Promise.race([exts.ready, new Promise((r) => setTimeout(r, 3000))]);
-  rmSync(join(home, "held"), { recursive: true, force: true }); // never answered: gone with the last run
-  try { for (const f of readdirSync(downloadDir())) if (HELD_PART.test(f)) rmSync(join(downloadDir(), f), { force: true }); } catch { /* no folder */ }
   downloads = load("downloads.json", []).map(({ asking, ...d }) => (d.state === "progressing" ? { ...d, state: "interrupted" } : d));
+  // never answered, or cut off with no end: gone with the last run. What a stopped one goes on from stays
+  const rests = new Set(downloads.map((d) => d.rest?.path));
+  for (const [dir, ours] of [[join(home, "held"), /./], [downloadDir(), HELD_PART]])
+    try { for (const f of readdirSync(dir)) if (ours.test(f) && !rests.has(join(dir, f))) rmSync(join(dir, f), { force: true }); } catch { /* no folder */ }
   checkFiles();
   checkDefault();
   nextId = Math.max(nextId, ...downloads.map((d) => d.id + 1));
@@ -3426,7 +3478,7 @@ function createWindow({ priv = false, restore = null, urls = [], page = null, ta
   }));
   bw.on("closed", () => closedWindow(w));
   // Windows shuts down or signs out: no before-quit comes
-  bw.on("session-end", () => { if (!quitting) { keepAll(); quitting = true; } ended ||= () => {}; });
+  bw.on("session-end", () => { if (!quitting) { keepAll(); quitting = true; } keepParts(); ended ||= () => {}; });
   return w;
 }
 // what is kept when Rove ends

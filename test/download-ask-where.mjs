@@ -42,6 +42,10 @@ export default [
   { js: `FS.writeFileSync(PATH.join(PICKED, "old.txt"), "old"); ANSWER("old.txt"); await GET("b.txt", 1500);
     const got = { body: BODY(PATH.join(PICKED, "old.txt")), other: FS.readdirSync(PICKED).sort() };
     return CHECK("picked over a file there: it is replaced (the dialog asked), not old (1).txt", got.body === "hello b.txt" && !got.other.includes("old (1).txt"), got);` },
+  { js: `FS.writeFileSync(PATH.join(PICKED, "mine.txt"), "mine"); // what came is taken away while the dialog is up (a virus scanner does that)
+    DIALOG.showSaveDialog = async () => { await sleep(900); for (const f of FS.readdirSync(PATH.join(HOME, "downloads"))) if (/rovepart/.test(f)) FS.rmSync(PATH.join(HOME, "downloads", f)); for (const f of HELD()) FS.rmSync(PATH.join(HOME, "held", f)); return { canceled: false, filePath: PATH.join(PICKED, "mine.txt") }; };
+    await GET("d.txt", 2200); const d = R.downloads.find((x) => x.name === "mine.txt"), got = { state: d?.state, body: BODY(PATH.join(PICKED, "mine.txt")), dir: FS.readdirSync(PICKED).filter((f) => /rovepart/.test(f)) };
+    return CHECK("picked over a file, and nothing to put there: 멈춤, the file that was there stays", got.state === "interrupted" && got.body === "mine" && !got.dir.length, got);` },
   { js: `ANSWER("tool.exe"); await GET("setup.exe", 1500);
     const d = R.downloads.find((x) => x.name === "tool.exe"), ask = R.asks.find((a) => a.d === d);
     const waits = { asking: !!d?.asking, ask: !!ask, file: BODY(PATH.join(PICKED, "tool.exe")) };

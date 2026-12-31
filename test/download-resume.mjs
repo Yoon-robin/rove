@@ -37,5 +37,12 @@ export default [
     const rows = ALL(), d = rows[0], file = d && FS.existsSync(d.path) ? FS.readFileSync(d.path) : null;
     const got = { asked: REQS.slice(n), rows: rows.map((x) => x.state), size: file?.length, same: !!file && file.equals(BODY) };
     return CHECK("이어 받기: on from where it stopped (Range), the whole file, one row", got.asked.length === 1 && /^bytes=[1-9]\\d*-$/.test(got.asked[0]) && JSON.stringify(got.rows) === '["completed"]' && got.same, got);` },
+  { js: `BREAK = true; await R.overlay.webContents.executeJavaScript("document.querySelector('[data-clear]').click(), 1"); await sleep(300);
+    R.active.view.webContents.downloadURL(BASE + "/f");
+    for (let i = 0; i < 60 && ALL()[0]?.state !== "interrupted"; i++) await sleep(250);
+    const d = ALL()[0], was = d.state, part = FS.existsSync(d.path); let end = null; d.item.once("done", (e, s) => (end = s));
+    await R.overlay.webContents.executeJavaScript("document.querySelector('[data-clear]').click(), 1"); await sleep(700);
+    const got = { was, part, end, rows: ALL().length, file: FS.existsSync(d.path) };
+    return CHECK("a stopped one cleared off the list: let go of, what came of it is not left lying", got.was === "interrupted" && got.part && got.end === "cancelled" && !got.rows && !got.file, got);` },
   { js: `SRV.closeAllConnections?.(); SRV.close(); return 1;` },
 ];

@@ -23,6 +23,6 @@ export default [
     const t = await PAGE("document.getElementById('url') ? 'served' : 'not'"); return CHECK("our other files: not served to a tab", t === "not", t);` },
   { js: `R.settings.engine = "naver"; R.newTab(); await sleep(1500); const d = await NT(), u = R.toUrl("rove 브라우저");
     return CHECK("engine naver: the field and the address bar's search", d.q === "Naver 검색 또는 주소" && u.startsWith("https://search.naver.com/search.naver?query="), { q: d.q, u });` },
-  { js: `R.createWindow({ priv: true }); await sleep(1500); const p = R.windows.find((w) => w.private); R.select(p.tabs[0]); await sleep(800);
+  { js: `R.createWindow({ priv: true }); await sleep(1500); const p = R.windows.find((w) => w.private); R.select(p.tabs[0]); for (let i = 0; i < 40 && !(await NT()).links.length; i++) await sleep(200);
     const d = await NT(); return CHECK("private window: no tiles, what it keeps and does not, the links still", !d.sitesShown && d.sites.length === 0 && d.links.length === 6 && d.priv && /방문 기록에 남지 않아요/.test(d.privText) && /내려받은 파일과 즐겨찾기는 남아요/.test(d.privText), d);` },
 ];

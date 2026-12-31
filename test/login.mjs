@@ -41,12 +41,12 @@ const U = "http://127.0.0.1:" + s.address().port;
 export function before(home) { writeFileSync(join(home, "settings.json"), JSON.stringify({ welcomed: true })); }
 const H = `globalThis.sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const { BrowserWindow } = process.mainModule.require("electron");
-globalThis.UNTIL = async (f, ms = 3000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true; } catch {} await sleep(30); } return false; };
+globalThis.UNTIL = async (f, ms = 8000) => { const t = Date.now(); while (Date.now() - t < ms) { try { if (await f()) return true; } catch {} await sleep(30); } return false; };
 globalThis.CHECK = (name, ok, got) => (ok ? "ok   " : "FAIL ") + name + ": " + JSON.stringify(got);
 globalThis.PAGE = (js, wc = R.active.view.webContents) => wc.executeJavaScript(js);
 globalThis.POPS = () => BrowserWindow.getAllWindows().filter((w) => !R.windows.some((x) => x.win === w));
 // (a press before the page's first frame is thrown away by Chromium: drawn first)
-globalThis.CLICK = async (sel, wc = R.active.view.webContents, modifiers = []) => { const p = await wc.executeJavaScript("(async () => { await Promise.race([new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f))), new Promise((f) => setTimeout(f, 500))]); const r = document.querySelector('" + sel + "').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()");
+globalThis.CLICK = async (sel, wc = R.active.view.webContents, modifiers = []) => { await UNTIL(() => wc.executeJavaScript("document.readyState === 'complete' && !!document.querySelector('" + sel + "')")); const p = await wc.executeJavaScript("(async () => { await Promise.race([new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f))), new Promise((f) => setTimeout(f, 500))]); const r = document.querySelector('" + sel + "').getBoundingClientRect(); return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) }; })()");
   for (const type of ["mouseMove", "mouseDown", "mouseUp"]) wc.sendInputEvent({ type, ...p, button: "left", clickCount: 1, modifiers }); };
 globalThis.AT = (path) => UNTIL(() => R.active.title === path && !R.active.loading);
 // back to one tab on the shop

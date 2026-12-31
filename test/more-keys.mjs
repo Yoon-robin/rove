@@ -45,7 +45,7 @@ export default [
     const got = await Promise.race([first, sleep(3000)]); await sleep(300);
     return CHECK("…typed after it and Enter: a search, not an address", /[?&]q=rove(%20|\\+)/.test(got), got);` },
   // a page's own Ctrl+K (GitHub, Slack: their search) is the page's, as in Chrome
-  { js: `R.go(u("k")); await sleep(1200); const wc = R.active.view.webContents;
+  { js: `R.go(u("k")); await sleep(1200); for (let i = 0; i < 40 && (R.active.loading || R.active.url !== u("k")); i++) await sleep(200); const wc = R.active.view.webContents;
     await wc.executeJavaScript("addEventListener('keydown', (e) => { if (e.ctrlKey && e.key === 'k') e.preventDefault(); }, true), 1");
     const BAR = () => R.win.webContents.executeJavaScript("document.getElementById('url').value");
     const PRESS = async () => { wc.focus(); await sleep(200); for (const type of ["keyDown", "keyUp"]) wc.sendInputEvent({ type, keyCode: "K", modifiers: ["control"] }); await sleep(700); return BAR(); };

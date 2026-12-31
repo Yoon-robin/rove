@@ -391,7 +391,8 @@ let movingWc = null; // a page going to another window: not closed by chrome.tab
 // front) loads nothing until it is looked at
 // focusOnNavigation: Electron gives the keyboard to every page that opens, one behind too: what was being typed
 // in the address bar went to it, or nowhere. Rove gives it (focusTab)
-const pagePrefs = (ses) => ({ session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: true, backgroundThrottling: true, focusOnNavigation: false });
+const pagePrefs = (ses) => ({ session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: true, backgroundThrottling: true, focusOnNavigation: false,
+  nodeIntegrationInSubFrames: !!exts?.inFrames() && ses === rove() }); // (only the preload in frames too; some 1 ms for each: an extension with a page for them is here)
 // page: one there already (what a page opened: asTab)
 function pageView(page = null) {
   const view = new WebContentsView({ webPreferences: pagePrefs(cur?.ses || rove()), ...(page && { webContents: page }) });
@@ -2654,7 +2655,7 @@ const keepGrants = () => { if (!cur?.private) save("permissions.json", grants); 
 const asking = () => asks.find((a) => (a.kind === "download" && mineKind(a.d)) || a.tab === active) || (!cur?.private && asks.find((a) => a.use)) || asks.find((a) => a.kind === "welcome") || null;
 // another program's link: kept for an https site only, as Chrome; popups for a page with a site (not data:)
 const keepable = (a) => a.what?.[0] === "popups" ? !!a.origin : a.what?.[0] !== "external" || /^https:\/\//.test(a.origin || "");
-const plainAsk = (a) => ({ id: a.id, kind: a.kind, host: a.host, what: a.what, name: a.name || "", error: a.error || "", scheme: a.scheme || "", allSites: !!a.allSites, wontBlock: !!a.wontBlock, data: a.data || [], use: !!a.use, keepable: keepable(a), count: a.count || 0, shared: a.shared || 0, from: a.from || "", madeDefault: !!a.madeDefault });
+const plainAsk = (a) => ({ id: a.id, kind: a.kind, host: a.host, what: a.what, name: a.name || "", error: a.error || "", scheme: a.scheme || "", allSites: !!a.allSites, wontBlock: !!a.wontBlock, data: a.data || [], sites: a.sites || [], use: !!a.use, keepable: keepable(a), count: a.count || 0, shared: a.shared || 0, from: a.from || "", madeDefault: !!a.madeDefault });
 function dropAsks(tab) {
   if (share?.tab === tab) dropShare();
   const gone = asks.filter((a) => a.tab === tab);
@@ -3463,7 +3464,7 @@ function extPopup(ses, url, d) {
   const x = keep(num(d.left) ?? (nb && Math.round(nb.x + (nb.width - width) / 2)), area.x, width, area.width);
   const y = keep(num(d.top) ?? (nb && Math.round(nb.y + (nb.height - height) / 3)), area.y, height, area.height);
   const bw = new BrowserWindow({ width, height, x, y, autoHideMenuBar: true, backgroundColor: "#ffffff", show: !TEST,
-    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    webPreferences: { session: ses, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true } });
   bw.setMenu(null);
   extPopups.add(bw);
   popupGoing(bw, url || "about:blank");
@@ -3484,10 +3485,12 @@ function askExtension({ name, allSites, wontBlock, data, wc }) {
   });
 }
 
-// one that is here already and first calls for these (extension-own.cjs). unask: it was turned off or taken out
-function askUse({ id, name }, data) {
+// one that is here already and first calls for these (extension-own.cjs), or asks for more: sites, the patterns of the
+// ones it would read (extension-api.cjs permissions.request). unask: it was turned off or taken out
+function askUse({ id, name }, data, sites = []) {
   return new Promise((done) => {
-    asks.push({ id: nextId++, kind: "extension", use: id, tab: null, origin: "", host: "", what: [], name, data, done: [done] });
+    const hosts = sites.map((p) => (p === "<all_urls>" ? "*" : p.split("/")[2])), allSites = hosts.includes("*");
+    asks.push({ id: nextId++, kind: "extension", use: id, tab: null, origin: "", host: "", what: [], name, data, allSites, sites: allSites ? [] : [...new Set(hosts)], done: [done] });
     everywhere(layout);
     tell();
   });

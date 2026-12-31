@@ -4,7 +4,7 @@
 // page's content script read another store than its popup wrote), left browser.* without windows, menus, commands or
 // notifications (what most of today's extensions call: webextension-polyfill takes browser when it is there), told
 // no error (runtime.lastError never set, no promise ever rejected), and threw at event.hasListener().
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webFrame } = require("electron");
 
 if (process.type === "service-worker" || location.protocol === "chrome-extension:") {
   let id = null;
@@ -23,6 +23,39 @@ if (process.type === "service-worker" || location.protocol === "chrome-extension
     },
     say(port, message) { ipcRenderer.send(`crx-native-msg-${port}`, message); },
   }] });
+} else if (/^(https?|file):$/.test(location.protocol)) page();
+
+// a site's page: nothing is done there till Rove puts an extension's script in (extension-scripts.cjs)
+function page() {
+  const worlds = new Map(); // extension → { hear, styles: { text: key } }
+  const answer = (turn, r) => ipcRenderer.send("rove-answer", turn, r);
+  const worldFor = async ({ ext, world, name, setup }) => {
+    if (!worlds.has(ext)) {
+      const at = { hear: null, styles: {} };
+      worlds.set(ext, at);
+      webFrame.setIsolatedWorldInfo(world, { name, securityOrigin: `chrome-extension://${ext}`, csp: "script-src 'self'; object-src 'self'" });
+      contextBridge.exposeInIsolatedWorld(world, "roveBridge", {
+        say: (kind, ...args) => ipcRenderer.invoke("rove-say", ext, kind, ...args).then((value) => ({ value }), (e) => ({ error: String(e?.message || e).replace(/^Error invoking remote method '[^']*': (\w*Error: )?/, "") })),
+        hear(f) { at.hear = f; }, answer,
+      });
+      at.ready = webFrame.executeJavaScriptInIsolatedWorld(world, [{ code: `${setup}; 0` }]);
+    }
+    const at = worlds.get(ext);
+    await at.ready;
+    return at;
+  };
+  ipcRenderer.on("rove-put", async (_e, turn, job) => {
+    try {
+      if (job.origin !== location.origin) throw new Error("Cannot access contents of the page. It has gone to another site.");
+      const at = await worldFor(job);
+      if (!job.css) { let value; for (const s of job.run) value = await webFrame.executeJavaScriptInIsolatedWorld(job.world, [s], true); return answer(turn, { value }); }
+      const { text, put, user } = job.css, cssOrigin = user ? "user" : "author", name = `${cssOrigin} ${text}`;
+      if (put) at.styles[name] ??= webFrame.insertCSS(text, { cssOrigin });
+      else if (at.styles[name]) { webFrame.removeInsertedCSS(at.styles[name]); delete at.styles[name]; }
+      answer(turn, { value: null });
+    } catch (e) { answer(turn, { error: String(e?.message || e) }); }
+  });
+  ipcRenderer.on("rove-told", (_e, turn, ext, message, from) => { const { hear } = worlds.get(ext) || {}; if (hear) hear(turn, message, from); else answer(turn, { nobody: true }); });
 }
 
 // runs in the extension's world, before any of its own code: nothing from outside this function but `bridge`
@@ -103,11 +136,26 @@ function world(bridge) {
     detectLanguage: asking(async (tab) => (await guess(await call("tabs.words", tab ?? null))).languages[0]?.language || "und"),
     TAB_ID_NONE: -1, TAB_INDEX_NONE: -1,
   });
+  // a site it may touch since it was pressed there, or that was allowed later: Electron does not know, Rove puts it there
+  const isSite = (p) => p === "<all_urls>" || p.includes("://");
+  const later = may.has("activeTab") || !!manifest.optional_host_permissions?.length || !!manifest.optional_permissions?.some(isSite);
+  const orRove = async (own, theirs) => { try { return await own(); } catch (e) { if (!later || !/Cannot access|Receiving end does not exist/.test(e.message)) throw e; return theirs(); } };
+  if (chrome.scripting && later) add("scripting", Object.fromEntries(["executeScript", "insertCSS", "removeCSS"].map((k) => {
+    const own = chrome.scripting[k].bind(chrome.scripting);
+    return [k, asking((what) => orRove(() => own(what), () => call(`scripting.${k}`, { ...what, ...(what.func && { func: String(what.func) }) })))];
+  })));
   if (manifest.manifest_version === 2) {
     const own = chrome.tabs.executeScript?.bind(chrome.tabs);
+    const run = async (...a) => {
+      const [tab, how] = typeof a[0] === "object" && a[0] ? [null, a[0]] : a, tabId = tab ?? (await chrome.tabs.query({ active: true, windowId: -2 }))[0].id;
+      return orRove(() => new Promise((ok, no) => own(tabId, how, (r) => { const e = chrome.runtime.lastError; if (e) no(new Error(e.message)); else ok(r); })), async () => {
+        const all = await call("scripting.executeScript", { target: { tabId, allFrames: how.allFrames, ...(how.frameId && { frameIds: [how.frameId] }) }, ...(how.file ? { files: [how.file] } : { code: how.code }) });
+        return all.map((r) => r.result);
+      });
+    };
     add("tabs", {
       ...methods("tabs", "getAllInWindow insertCSS"),
-      ...(own && { executeScript: (...a) => (typeof a[0] === "object" && a[0] ? chrome.tabs.query({ active: true, windowId: -2 }).then(([t]) => own(t.id, ...a)) : own(...a)) }),
+      ...(own && { executeScript: asking(run) }),
     });
   }
   add("windows", {
@@ -221,12 +269,42 @@ function world(bridge) {
     isAllowedFileSchemeAccess: asking(() => false), isAllowedIncognitoAccess: asking(() => false),
     ...(page && { getViews: (of) => (of?.type ? [] : [globalThis]) }), // the others' pages are in processes of their own
   });
-  if (chrome.permissions) {
-    const sites = chrome.permissions.contains.bind(chrome.permissions); // Electron knows the sites, not each name
-    add("permissions", {
-      ...methods("permissions", "getAll remove request"), ...events("permissions", "onAdded onRemoved"),
-      contains: asking(async ({ permissions, origins } = {}) => (!permissions?.length || await call("permissions.contains", { permissions })) && (!origins?.length || await sites({ origins }) || await call("permissions.contains", { origins }))),
+  if (chrome.permissions) add("permissions", {
+    ...methods("permissions", "contains getAll remove"), ...events("permissions", "onAdded onRemoved"),
+    request: asking((what) => call("permissions.request", what, !!globalThis.navigator?.userActivation?.isActive)),
+  });
+
+  // ---- with its scripts in a page that Rove put there (extension-scripts.cjs): runtime.onMessage hears them too, what
+  // they ask of its storage is done here, and tabs.sendMessage finds them
+  if (later && chrome.runtime.onMessage) {
+    const all = new Set(), own = chrome.runtime.onMessage;
+    const [send, listen, drop] = [chrome.tabs.sendMessage?.bind(chrome.tabs), own.addListener.bind(own), own.removeListener.bind(own)];
+    const onMessage = {
+      addListener(f) { listen(f); all.add(f); }, removeListener(f) { drop(f); all.delete(f); },
+      hasListener: (f) => all.has(f), hasListeners: () => all.size > 0,
+    };
+    add("runtime", { onMessage });
+    const hear = (message, from) => new Promise((ok, no) => {
+      if (!all.size) return ok({ nobody: true });
+      let open = false;
+      const answer = (value) => ok({ value: value ?? null });
+      for (const f of [...all]) try {
+        const r = f(message, from, answer);
+        if (r === true) open = true; else if (typeof r?.then === "function") { open = true; r.then(answer, no); }
+      } catch (e) { reportError(e); }
+      if (!open) ok({}); // (none will: an answer given already stands)
     });
+    const inStore = async (turn, area, name, args) => {
+      if (!["local", "sync"].includes(area) || !["get", "set", "remove", "clear", "getBytesInUse"].includes(name)) throw new Error("No such thing in storage");
+      return await call("rove.take", turn) ? { value: await chrome.storage[area][name](...args) ?? null } : {};
+    };
+    bridge.hear("rove.ask", ([turn, kind, ...args]) => {
+      (kind === "storage" ? inStore(turn, ...args) : hear(...args)).catch((e) => ({ error: String(e?.message || e) })).then((r) => call("rove.answer", turn, r)).catch(() => {});
+    });
+    bridge.listen("rove.ask", true);
+    if (send) add("tabs", { sendMessage: asking((tab, message, how) => orRove(
+      () => (manifest.manifest_version === 3 ? send(tab, message, ...(how ? [how] : [])) : new Promise((ok, no) => send(tab, message, how || {}, (r) => { const e = chrome.runtime.lastError; if (e) no(new Error(e.message)); else ok(r); }))),
+      () => call("rove.tell", tab, message, how || {}))) });
   }
 
   // ---- storage.sync: Electron's own (kept on this PC). For an extension an older Rove had, what it kept there went into

@@ -4,9 +4,11 @@
 // Who may: the library gave every extension everything. One that asked for nothing could read the sign-in cookies of
 // every site, and the address of every tab. As in Chrome: cookies only with "cookies" and that site, a tab's address
 // and title only with "tabs", that site, or the tab the user pressed its button on ("activeTab").
+const { ipcMain } = require("electron");
 const { randomUUID } = require("node:crypto");
 const { ElectronChromeExtensions } = require("electron-chrome-extensions");
 const theirsToo = require("./extension-own.cjs");
+const scripts = require("./extension-scripts.cjs");
 
 // a match pattern (https://*.example.com/*, <all_urls>): one without a port is every port, *.a.com is a.com too
 function matches(pattern, url) {
@@ -19,18 +21,33 @@ function matches(pattern, url) {
   if (port && port !== "*" && port !== (u.port || (scheme === "https" ? "443" : "80"))) return false;
   return glob(path, u.pathname + u.search);
 }
+// is every page of the pattern `narrow` one of `wide`'s too (what is asked for against what may be); a path counts for nothing here
+function covers(wide, narrow) {
+  const parts = (p) => (p === "<all_urls>" ? ["<all>", "*", "*"] : (/^(\*|[a-z-]+):\/\/(\*|(?:\*\.)?[^/*:]+|\[[^\]]*\])(?::(\*|\d+))?\/.*$/i.exec(p)?.slice(1) || []));
+  const [s, h, port = "*"] = parts(wide), [t, k, at = "*"] = parts(narrow);
+  if (!s || !t) return false;
+  if (s !== "<all>" && s !== t && !(s === "*" && /^https?$/.test(t))) return false;
+  const [host, of] = [h.toLowerCase(), k.toLowerCase()];
+  return (host === "*" || host === of || (host.startsWith("*.") && `.${of.replace(/^\*\./, "")}`.endsWith(host.slice(1)))) && (port === "*" || port === at);
+}
+const isSite = (p) => p === "<all_urls>" || p.includes("://");
 const glob = (pattern, text) => new RegExp(`^${pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^]*")}$`).test(text);
 
 // the namespaces an extension has to ask for
 const ASKED = { cookies: "cookies", contextMenus: "contextMenus", notifications: "notifications", webNavigation: "webNavigation",
   bookmarks: "bookmarks", history: "history", topSites: "topSites", downloads: "downloads", sessions: "sessions", tabGroups: "tabGroups", search: "search" };
 
+// what one may ask for later (chrome.permissions.request) and have at once: Rove's own part of chrome.* does these. For
+// the rest Electron goes by the manifest as it was loaded, so the answer is no. The first ones are nothing to ask the user
+const QUIET = ["activeTab", "contextMenus", "cookies", "search"], LATER = [...QUIET, "tabs", "webNavigation", "sessions", "tabGroups", "notifications", "nativeMessaging", ...theirsToo.ASK];
+const PRESS_MS = 5000; // a worker told of a press may ask for so long after it, as in Chrome
+
 // impl: main.cjs's own part: copyTab(wc) → [wc, win], moveTab(wc, win, index), pinTab(wc, yes), sleepTab(wc),
 // privateWindow(urls), tabWindow(wc) → win (a tab out into a window of its own), isPopup(win)
 // home: the address of a new tab
 // own: Rove's bookmarks, visits, downloads … (extension-own.cjs); free(ext): one that is asked nothing
 // kept: { toMove: [id] whose storage.sync is still to be put right, menus: { id: { version, items } }, may: what the user
-// allowed each (extension-own.cjs) }, keep() saves it
+// allowed each (extension-own.cjs), given: { id: { permissions, origins } } what it asked for later and has }, keep() saves it
 function start({ ses, preload, impl, own, free, kept, keep }) {
   // the library puts its own preload in as it starts: ours instead
   class Extensions extends ElectronChromeExtensions {
@@ -43,12 +60,13 @@ function start({ ses, preload, impl, own, free, kept, keep }) {
   // ---- who may
   const granted = (ext) => A.permissions.permissionMap.get(ext.id);
   const has = (ext, name) => !!(ext.manifest.permissions?.includes(name) || granted(ext)?.permissions.includes(name));
-  const reads = (ext, url) => !!url && (url.startsWith(`chrome-extension://${ext.id}/`)
-    || [...(ext.manifest.host_permissions || []), ...(ext.manifest.permissions || []), ...(granted(ext)?.origins || [])].some((p) => matches(p, url)));
+  const first = ({ manifest: m }) => ({ permissions: (m.permissions || []).filter((p) => !isSite(p)), origins: [...(m.host_permissions || []), ...(m.permissions || []).filter(isSite)] });
+  const reads = (ext, url) => !!url && (url.startsWith(`chrome-extension://${ext.id}/`) || [...first(ext).origins, ...(granted(ext)?.origins || [])].some((p) => matches(p, url)));
   // its button, its menu item or its key pressed on a tab: that tab's page is its to know till it goes to another site
   const pressed = new Map(); // "extension tab" → origin
   const originOf = (url) => { try { return new URL(url).origin; } catch { return null; } };
-  const press = (id, wc) => { const ext = sx.getExtension(id); if (ext && wc && !wc.isDestroyed() && has(ext, "activeTab")) pressed.set(`${id} ${wc.id}`, originOf(wc.getURL())); };
+  const pressedAt = new Map(); // extension → when
+  const press = (id, wc) => { const ext = sx.getExtension(id); pressedAt.set(id, Date.now()); if (ext && wc && !wc.isDestroyed() && has(ext, "activeTab")) pressed.set(`${id} ${wc.id}`, originOf(wc.getURL())); };
   const isPressed = (ext, tab, url) => { const at = pressed.get(`${ext.id} ${tab}`); return !!at && at === originOf(url); };
   const knows = (ext, tab) => has(ext, "tabs") || reads(ext, tab.url) || isPressed(ext, tab.id, tab.url);
   const bare = ({ url, pendingUrl, title, favIconUrl, ...rest }) => rest;
@@ -143,7 +161,7 @@ function start({ ses, preload, impl, own, free, kept, keep }) {
   handle("tabs.captureVisibleTab", async (event, windowId, { format = "jpeg", quality = 92 } = {}) => {
     const wc = store.getActiveTabFromWindow(winOf(windowId, event)), ext = event.extension;
     if (!wc) throw new Error("No active tab");
-    const url = wc.getURL(), all = [...(ext.manifest.host_permissions || []), ...(ext.manifest.permissions || []), ...(granted(ext)?.origins || [])].includes("<all_urls>");
+    const url = wc.getURL(), all = [...first(ext).origins, ...(granted(ext)?.origins || [])].includes("<all_urls>");
     if (!isPressed(ext, wc.id, url) && !(all && reads(ext, url))) throw new Error("Either the '<all_urls>' or 'activeTab' permission is required.");
     const image = await wc.capturePage();
     if (image.isEmpty()) throw new Error("Failed to capture tab: image readback failed");
@@ -260,7 +278,7 @@ function start({ ses, preload, impl, own, free, kept, keep }) {
     if (watched.has(wc)) return;
     watched.add(wc);
     const tab = wc.id;
-    wc.on("did-navigate", () => { let some = false; for (const a of badge.actionMap.values()) if (a.tabs[tab]) { delete a.tabs[tab]; some = true; } if (some) badge.onUpdate(); for (const s of off.values()) s.delete(tab); });
+    wc.on("did-navigate", (_e, url) => { for (const [k, at] of pressed) if (k.endsWith(` ${tab}`) && at !== originOf(url)) pressed.delete(k); let some = false; for (const a of badge.actionMap.values()) if (a.tabs[tab]) { delete a.tabs[tab]; some = true; } if (some) badge.onUpdate(); for (const s of off.values()) s.delete(tab); });
     wc.once("destroyed", () => { for (const k of pressed.keys()) if (k.endsWith(` ${tab}`)) pressed.delete(k); for (const s of off.values()) s.delete(tab); });
   });
 
@@ -277,7 +295,70 @@ function start({ ses, preload, impl, own, free, kept, keep }) {
   handle("notifications.getAll", (event) => Object.fromEntries(notes.getAll(event).map((id) => [id, true])));
   handle("notifications.update", (event, id, o) => notes.update(event, id, o) !== false);
 
-  handle("permissions.contains", ({ extension: ext }, { permissions, origins }) => some(permissions).every((p) => has(ext, p)) && some(origins).every((o) => granted(ext)?.origins.includes(o)));
+  // ---- what it asks for later: of what its manifest says it may ask for (optional_permissions, optional_host_permissions),
+  // after a press of the user's, and the user says. Kept till it gives it back or is taken out
+  const mayAsk = ({ manifest: m }) => { const all = m.optional_permissions || []; return { permissions: all.filter((p) => !isSite(p)), origins: [...(m.optional_host_permissions || []), ...all.filter(isSite)] }; };
+  const covered = (origins, o) => origins.some((p) => covers(p, o));
+  const settleGiven = (ext) => { // an update may ask for less
+    const can = mayAsk(ext), was = kept.given[ext.id], own = first(ext);
+    const now = { permissions: (was?.permissions || []).filter((p) => can.permissions.includes(p)), origins: (was?.origins || []).filter((o) => covered(can.origins, o)) };
+    A.permissions.permissionMap.set(ext.id, { permissions: [...own.permissions, ...now.permissions], origins: [...own.origins, ...now.origins] });
+    if (!was || (now.permissions.length === was.permissions.length && now.origins.length === was.origins.length)) return;
+    if (now.permissions.length + now.origins.length) kept.given[ext.id] = now; else delete kept.given[ext.id];
+    keep();
+  };
+  sx.on("extension-loaded", (_e, ext) => settleGiven(ext));
+  const sitesOf = ({ manifest: m }) => (m.content_scripts || []).flatMap((c) => c.matches || []);
+  const hasSite = (ext, o) => covered(granted(ext)?.origins || [], o);
+  const what = (w) => { if (!w || typeof w !== "object") throw new Error("permissions or origins are needed"); const got = { permissions: some(w.permissions).map(String), origins: some(w.origins).map(String) }; for (const o of got.origins) if (!covers("<all_urls>", o)) throw new Error(`Invalid value for origin pattern ${o}`); return got; };
+  handle("permissions.contains", ({ extension: ext }, w) => { const { permissions, origins } = what(w), scripted = sitesOf(ext); return permissions.every((p) => has(ext, p)) && origins.every((o) => hasSite(ext, o) || covered(scripted, o)); });
+  handle("permissions.getAll", ({ extension: ext }) => { const { permissions, origins } = granted(ext); return { permissions: [...new Set(permissions)], origins: [...new Set([...origins, ...sitesOf(ext)])] }; });
+  const asking = new Map(); // extension → its question on the bar: the next one waits
+  handle("permissions.request", async ({ type, extension: ext }, w, gesture) => {
+    const { permissions, origins } = what(w), can = mayAsk(ext);
+    if (!(gesture || (type === "service-worker" && Date.now() - (pressedAt.get(ext.id) || 0) < PRESS_MS))) throw new Error("This function must be called during a user gesture");
+    if (!permissions.every((p) => has(ext, p) || can.permissions.includes(p))) throw new Error("Only permissions specified in the manifest may be requested.");
+    if (!origins.every((o) => hasSite(ext, o) || covered(can.origins, o))) throw new Error("Only permissions specified in the manifest may be requested.");
+    while (asking.has(ext.id)) if ((await asking.get(ext.id)) == null || !sx.getExtension(ext.id)) return false;
+    const more = { permissions: permissions.filter((p) => !has(ext, p)), origins: origins.filter((o) => !hasSite(ext, o)) };
+    if (!more.permissions.length && !more.origins.length) return true;
+    if (!more.permissions.every((p) => LATER.includes(p))) return false;
+    const say = more.permissions.filter((p) => !QUIET.includes(p));
+    if ((say.length || more.origins.length) && !free(ext)) {
+      const said = own.ask(ext, say, more.origins); // null: it was turned off or taken out meanwhile
+      asking.set(ext.id, said);
+      try { if (!(await said)) return false; } finally { asking.delete(ext.id); }
+    }
+    const given = (kept.given[ext.id] ??= { permissions: [], origins: [] }), all = granted(ext);
+    for (const k of ["permissions", "origins"]) { given[k].push(...more[k]); all[k].push(...more[k]); }
+    const data = more.permissions.filter((p) => theirsToo.ASK.includes(p));
+    if (data.length) kept.may[ext.id] = { ...kept.may[ext.id], ...Object.fromEntries(data.map((p) => [p, true])) };
+    keep();
+    router.sendEvent(ext.id, "permissions.onAdded", more);
+    return true;
+  });
+  handle("permissions.remove", ({ extension: ext }, w) => {
+    const { permissions, origins } = what(w), own = first(ext), given = kept.given[ext.id] || { permissions: [], origins: [] };
+    if (permissions.some((p) => own.permissions.includes(p)) || origins.some((o) => covered(own.origins, o))) throw new Error("You cannot remove required permissions.");
+    const out = { permissions: given.permissions.filter((p) => permissions.includes(p)), origins: given.origins.filter((o) => covered(origins, o)) };
+    if (!out.permissions.length && !out.origins.length) return true;
+    const left = { permissions: given.permissions.filter((p) => !out.permissions.includes(p)), origins: given.origins.filter((o) => !out.origins.includes(o)) };
+    if (left.permissions.length + left.origins.length) kept.given[ext.id] = left; else delete kept.given[ext.id];
+    if (kept.may[ext.id]) for (const p of out.permissions) delete kept.may[ext.id][p];
+    A.permissions.permissionMap.set(ext.id, { permissions: [...own.permissions, ...left.permissions], origins: [...own.origins, ...left.origins] });
+    keep();
+    router.sendEvent(ext.id, "permissions.onRemoved", out);
+    return true;
+  });
+
+  // ---- scripts into the pressed tab, and into a site allowed later
+  const touches = (ext, wc, url) => /^(https?|file):/.test(url) && !url.startsWith("https://chromewebstore.google.com/") && (reads(ext, url) || (isPressed(ext, wc.id, wc.getURL()) && originOf(url) === originOf(wc.getURL())));
+  scripts.start({ handle, router, ses, can: touches, wcOf, tabFor: (ext, wc) => tabFor(ext, A.tabs.getTabDetails(wc)) });
+  // (the library's put it into any tab, whoever asked)
+  handle("tabs.insertCSS", async (event, ...args) => {
+    const [id, how = {}] = typeof args[0] === "object" && args[0] ? [null, args[0]] : args, target = { tabId: tabAt(event, id).id, allFrames: how.allFrames, ...(how.frameId && { frameIds: [how.frameId] }) };
+    await router.getHandler("scripting.insertCSS").callback(event, { target, ...(how.file ? { files: [how.file] } : { css: how.code }), origin: how.cssOrigin === "user" ? "USER" : "AUTHOR" });
+  });
 
   // ---- storage.sync (extension.preload.cjs): put right once for each extension an older Rove had. The first of its
   // pages to ask does it, the others wait: till it is done, or that one has had its time (it was closed, or it failed)
@@ -308,6 +389,24 @@ function start({ ses, preload, impl, own, free, kept, keep }) {
     if (ext && has(ext, kind)) theirs.allow(ext, kind).catch(() => {});
   };
 
+  // ---- a page in a frame: the library knows a tab by its main page alone, and would tell that one
+  const hosts = new WeakMap(); // frame → what the library takes for its page
+  const hostOf = (frame, wc) => {
+    if (!hosts.has(frame)) hosts.set(frame, { frame, wc, session: wc.session, id: `${wc.id} ${frame.frameTreeNodeId}`, isDestroyed: () => frame.isDestroyed() || frame.detached, send: (...a) => frame.send(...a), once() {}, getURL: () => frame.url });
+    return hosts.get(frame);
+  };
+  for (const [channel, was] of [["crx-add-listener", "onAddListener"], ["crx-remove-listener", "onRemoveListener"]]) {
+    const f = router.delegate[was];
+    ipcMain.removeListener(channel, f);
+    ipcMain.on(channel, (event, ...args) => { const { senderFrame: at, sender: wc } = event; f(at && at !== wc.mainFrame ? { type: event.type, sender: hostOf(at, wc) } : event, ...args); });
+  }
+  // and it speaks for itself only
+  const takes = router.onExtensionMessage.bind(router);
+  router.onExtensionMessage = async (event, id, ...args) => {
+    if (id && event.type === "frame" && event.senderFrame && !event.senderFrame.url.startsWith(`chrome-extension://${id}/`)) throw new Error("Unknown extension context");
+    return takes(event, id, ...args);
+  };
+
   // ---- the ones to ask for, asked for
   for (const [name, h] of router.handlers) {
     const need = ASKED[name.split(".")[0]];
@@ -319,4 +418,4 @@ function start({ ses, preload, impl, own, free, kept, keep }) {
   return { api, eventFor, press, theirs };
 }
 
-module.exports = { start, matches };
+module.exports = { start, matches, covers };

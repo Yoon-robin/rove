@@ -47,7 +47,7 @@ const onStore = (url) => { try { return new URL(url).origin === new URL(STORE).o
 // 로드), saveFolders(folders) keeps them — loaded at each start from there, never deleted from disk
 function start({ ses, dir, impl, own, confirm, actionsPreload, log, off = {}, saveOff = () => {}, folders = [], saveFolders = () => {}, kept: was = null, keep = () => {} }) {
   const sx = ses.extensions || ses;
-  const kept = { toMove: [], menus: {}, seen: {}, may: {}, ...was }, { seen } = kept;
+  const kept = { toMove: [], menus: {}, seen: {}, may: {}, given: {}, ...was }, { seen } = kept;
   const { api, eventFor, press, theirs } = extensionApi.start({ ses, preload: join(__dirname, "extension.preload.cjs"), impl, own, free: (ext) => fromFolder(ext.path), kept, keep: () => keep(kept) });
   // the toolbar (our own screen, the default session) shows the icons through crx://
   ElectronChromeExtensions.handleCRXProtocol(session.defaultSession);
@@ -92,6 +92,7 @@ function start({ ses, dir, impl, own, confirm, actionsPreload, log, off = {}, sa
   // Chrome puts a worker to sleep 30 s after the last it was told. Electron does not count what the library tells it:
   // one whose button was pressed 29 s after it came up went a second later, its work half done
   const told = (to, name, ...args) => {
+    router.filterListeners((l) => !l.host?.frame || !l.host.isDestroyed()); // (the library stops at the first one gone)
     const all = router.listeners.get(name) || [];
     for (const id of new Set(all.map((l) => l.extensionId))) {
       const theirs = (!to || to === id) && eventFor(id, name, args); // as much as it may know
@@ -136,7 +137,18 @@ function start({ ses, dir, impl, own, confirm, actionsPreload, log, off = {}, sa
     if (started) wake(ses, ext).then((ok) => ok && wait(LISTENS).then(() => installed(ext.id, ok)));
     else old(ext.id); // before its first page: that one looks whether there is something to move
   });
-  const forget = (id) => { for (const all of [seen, kept.menus, kept.may]) delete all[id]; kept.toMove = kept.toMove.filter((x) => x !== id); keep(kept); };
+  const forget = (id) => { for (const all of [seen, kept.menus, kept.may, kept.given]) delete all[id]; kept.toMove = kept.toMove.filter((x) => x !== id); keep(kept); };
+  // one with a page of its own that a site's page may have in a frame: in tabs opened from then on its frames have
+  // chrome.* too (main.cjs pagePrefs)
+  const framed = new Map(); // extension → has it such a page
+  const forFrames = ({ path, manifest }) => (manifest.web_accessible_resources || []).flatMap((r) => (typeof r === "string" ? r : r.resources || [])).some((r) => {
+    if (/\.html?$/i.test(r)) return true;
+    if (!r.endsWith("*")) return false;
+    try { return readdirSync(join(path, r.replace(/^\//, "").replace(/[^/]*\*.*$/, "")), { recursive: true }).some((f) => /\.html?$/i.test(f)); } catch { return false; }
+  });
+  for (const e of exts()) framed.set(e.id, forFrames(e));
+  sx.on("extension-loaded", (_e, ext) => framed.set(ext.id, forFrames(ext)));
+  sx.on("extension-unloaded", (_e, ext) => framed.delete(ext.id));
   const watched = new WeakSet();
   const noSwitch = (wc) => {
     if (watched.has(wc)) return;
@@ -144,7 +156,7 @@ function start({ ses, dir, impl, own, confirm, actionsPreload, log, off = {}, sa
     wc.on("dom-ready", () => { if (onStore(wc.getURL())) wc.insertCSS(NO_SWITCH).catch(() => {}); });
   };
   return {
-    ready, router, look: theirs.look, visited: theirs.visited, unvisited: theirs.unvisited,
+    ready, router, inFrames: () => [...framed.values()].some(Boolean), look: theirs.look, visited: theirs.visited, unvisited: theirs.unvisited,
     // a page's view: told to the extensions as a tab of `bw` (a private one is not theirs)
     add(wc, bw) { if (wc.session === ses && !wc.isDestroyed()) { api.addTab(wc, bw); noSwitch(wc); } },
     select(wc) { if (wc.session === ses && !wc.isDestroyed()) api.selectTab(wc); },

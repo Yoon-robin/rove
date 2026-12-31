@@ -12,7 +12,7 @@ const TITLES = 5 * 60e3; // only a title changed (a page may do that every secon
 const AGAIN = 864e5; // told again though nothing changed: the server lets go of what is a month old
 const isWeb = (t) => typeof t?.url === "string" && /^https?:\/\//.test(t.url) && t.url.length <= LONG;
 
-// list(): this Rove's tabs [{ url, title }], null when there is no window to say. The others: boxes.cjs
+// list(): this Rove's tabs [{ url, title }], those it had last when there is no window, null when none was there yet. The others: boxes.cjs
 function openTabs({ of, ask, save, vaultKey, protect, list, name, tell, log }) {
   let told = "", names = "", toldAt = 0, soon = 0, at = 0, others = [];
   const about = (account, device, n) => [account, "tabs", device, String(n)];
@@ -43,6 +43,8 @@ function openTabs({ of, ask, save, vaultKey, protect, list, name, tell, log }) {
     state, on, settle, vaultOpened, forget,
     off(m) { clearTimeout(soon); soon = 0; return box.off(m); },
     start: () => push(box.begin),
+    // Rove ends: what waited, now
+    ending() { clearTimeout(soon); soon = 0; return push(); },
     // (other: only asked whether that key is still there)
     again() { if (box.need === "other") this.look(); else push(); },
     changed() {

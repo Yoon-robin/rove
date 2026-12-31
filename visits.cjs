@@ -26,6 +26,7 @@ const DAYS = 90 * 864e5;
 const MOST = 5000, LONG = 2048, OTHERS = 10_000, MARKS = 8000; // (the server takes 512 KB of either)
 const EVERY = 10 * 60e3; // this one's visits are told, at most
 const SOON = 2000; // something was deleted
+const AWAY = 2 * 60e3; // told as soon as the user goes to another program, at most
 const FRESH = 10e3;
 const BOX = 512 * 1024, OPEN = 8 * 1024 * 1024; // the server's most; a box unpacked
 const isWeb = (v) => typeof v?.url === "string" && /^https?:\/\//.test(v.url) && v.url.length <= LONG;
@@ -33,7 +34,8 @@ const isWeb = (v) => typeof v?.url === "string" && /^https?:\/\//.test(v.url) &&
 // own: { get(): history.json's [{ url, title, at }], newest last; keep(f): only those stay }. files: files.cjs.
 // taken(): the others' changed. The others: boxes.cjs
 function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tell, log }) {
-  let kept = null, others = [], at = 0, toldAt = 0, news = true, soon = 0, changes = 0, looking = false;
+  let kept = null, others = [], at = 0, toldAt = 0, news = true, soon = 0, changes = 0, looking = false, asked = false;
+  let due = false, leftAt = 0; // due: told now, however short it is since the last time; leftAt: the user went to another program
   let unmarked = true; // waits has some without a mark yet
   let marks = new WeakMap(); // visit → its mark
   const box = boxes({ use: "visits", path: "history", owed: "untoldVisits", title: "방문 기록을", of, ask, save, vaultKey, protect, tell, log, last, push: () => sync(),
@@ -139,12 +141,12 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
         continue;
       }
       // (its box not there: somebody deleted everything, or there are too many of them)
-      if (r && (within(toldAt, EVERY) || (r.there[me.device] && !news))) break;
+      if (r && ((within(toldAt, EVERY) && !due) || (r.there[me.device] && !news))) break;
       const n = changes, z = await pack();
       if (!still()) return;
       r = await heard(await box.send(m.who, me.device, (seq) => ({ ...known(), box: seal({ name, z }, k, about(id, me.device, seq)), ...(begin ? { over: begin.over } : {}) }), still));
       if (!r) return;
-      if (r.took) { toldAt = Date.now(); if (n === changes) news = false; if (!kept.owes) break; }
+      if (r.took) { toldAt = Date.now(); if (n === changes) news = due = false; if (!kept.owes) break; }
     }
     box.says("");
   });
@@ -204,9 +206,20 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     forget(m) { if (m?.visits) { open(m.visits); kept.boxes = {}; write(true); } box.forget(m); },
     start: () => sync(box.begin),
     // looked at (at each letter looked for in the list), or the window came to the front
-    again() { if (looking || !box.mine() || within(at, FRESH)) return; looking = true; sync().finally(() => { looking = false; }); },
+    again() {
+      if (looking) { asked = true; return; }
+      if (!box.mine() || (within(at, FRESH) && box.need !== "away")) return;
+      looking = true; asked = false;
+      sync().finally(() => { looking = false; if (asked && box.need === "away") this.again(); }); // (the login came back while that one failed)
+    },
     // a page was visited here
     changed() { if (!box.mine()) return; news = true; changes++; later(Math.max(SOON, toldAt + EVERY - Date.now())); },
+    // the user went to another program (the PC may be turned off next), or Rove ends (now): what waited is told
+    away(now) {
+      if (!box.mine() || !(news || kept?.wipe || kept?.owes) || (!now && (within(toldAt, AWAY) || within(leftAt, AWAY)))) return box.inTurn(() => {});
+      clearTimeout(soon); soon = 0; due = true; leftAt = Date.now();
+      return sync();
+    },
     // the user deletes an address, or everything: here (own) it is gone already. m: account.json, signed out as well
     gone(m, url) { deleted(m, () => {
       const when = Date.now(), s = protect.seal(JSON.stringify([url, when]));

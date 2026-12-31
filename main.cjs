@@ -125,7 +125,7 @@ function toUrl(text, priv) {
   const host = t.split(/[/?#]/)[0], rest = t.slice(host.length).replace(/\s/g, "%20");
   if (/\s/.test(host)) return engine(priv)[1] + encodeURIComponent(t);
   // this PC, an IP, a one-word name with a port or a closing / (intranet/, foo:8080)
-  if (/^(localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\])(:\d+)?$/i.test(host) || /^[a-z0-9-]+:\d+$/i.test(host) || (/^[a-z0-9-]+$/i.test(host) && rest === "/")) return "http://" + host + rest;
+  if (/^(([a-z0-9-]+\.)*localhost|\d{1,3}(\.\d{1,3}){3}|\[[0-9a-f:.]+\])(:\d+)?$/i.test(host) || /^[a-z0-9-]+:\d+$/i.test(host) || (/^[a-z0-9-]+$/i.test(host) && rest === "/")) return "http://" + host + rest;
   // a real ending, in any script (네이버.한국)
   if (/^[^/]+\.\p{L}[\p{L}\p{N}-]+(:\d+)?$/u.test(host) && realEnding(host)) return "https://" + host + rest;
   return engine(priv)[1] + encodeURIComponent(t);
@@ -2219,17 +2219,18 @@ function accountStart(ses) {
     },
     sealed: { vaultKey: (use, account) => pass?.keyFor(use, account) || null, protect, name: require("node:os").hostname() },
     visits: { own: { get: () => history, keep(f) { const left = history.filter(f); if (left.length < history.length) keepOnly(left); } }, taken() { farVisits++; everywhere(tell); } },
-    tabs: {
-      list() {
-        const normal = windows.filter((w) => !w.private && !w.gone);
-        return normal.length ? normal.flatMap((w) => w.tabs.map((t) => ({ url: t.failed || t.url, title: t.title }))) : null;
-      },
-    },
+    tabs: { list: () => openNow() || lastTabs },
     settings: { get: () => Object.fromEntries(Object.keys(SHARED).map((k) => [k, settings[k] ?? null])), set: takeSettings },
     // signed in from the panel's 로그인: it goes on there
     signedIn: () => setImmediate(() => { if (!cur?.private && !overlayOn) showOverlay({ kind: "account" }); }),
   });
 }
+// the normal windows' tabs, for the account's other Roves; with none open, those of the last one closed
+function openNow() {
+  const normal = windows.filter((w) => !w.private && !w.gone);
+  return normal.length ? normal.flatMap((w) => w.tabs.map((t) => ({ url: t.failed || t.url, title: t.title }))) : null;
+}
+let lastTabs = null;
 // the vault's box, for the key of the open tabs and the visits. Open already and still without it: its own key was changed elsewhere,
 // and the new one comes with the password
 async function openVault() {
@@ -3385,7 +3386,7 @@ function createWindow({ priv = false, restore = null, urls = [], page = null, ta
   }));
   bw.on("enter-full-screen", here(() => { layout(); tell(); }));
   bw.on("leave-full-screen", here(() => { fullTab = null; layout(); tell(); }));
-  bw.on("blur", here(() => { if (overlayOn?.kind === "suggest") hideOverlay(); }));
+  bw.on("blur", here(() => { if (overlayOn?.kind === "suggest") hideOverlay(); robin?.away(); }));
   bw.on("focus", here(() => { if (!priv) { lastNormal = w; robin?.back(); } checkDefault(); win.webContents.send("rove:window-focus"); })); // (checkDefault: back from Windows' settings)
   bw.on("close", here((e) => {
     if (!quitting && priv && tabs.length > 1 && !w.sure && askClose) {
@@ -3410,7 +3411,7 @@ function createWindow({ priv = false, restore = null, urls = [], page = null, ta
   }));
   bw.on("closed", () => closedWindow(w));
   // Windows shuts down or signs out: no before-quit comes
-  bw.on("session-end", () => { if (!quitting) { keepAll(); quitting = true; } });
+  bw.on("session-end", () => { if (!quitting) { keepAll(); quitting = true; } ended ||= () => {}; });
   return w;
 }
 // what is kept when Rove ends
@@ -3419,6 +3420,7 @@ function keepAll() {
   const first = windows.find((x) => !x.private && !x.gone);
   if (first) { try { save("window.json", { ...first.win.getNormalBounds(), max: first.win.isMaximized() }, true); } catch { /* going */ } }
   saveTabs(true);
+  lastTabs = openNow() || lastTabs;
   save("history.json", history, true);
   save("bookmarks.json", bookmarks, true);
   keepIcons(true);
@@ -3584,6 +3586,7 @@ function testHooks() {
 
 // Rove started again: an address from Windows, or a new tab
 app.on("second-instance", (e, argv) => booted.then(() => {
+  if (ended) { ended(opened(argv.slice(1))); return; } // no window comes up in one that is ending: started anew after it
   const w = lastNormal && !lastNormal.gone ? lastNormal : windows.find((x) => !x.private && !x.gone);
   if (!w) { createWindow({ urls: opened(argv.slice(1)) }); return; }
   use(w);
@@ -3597,5 +3600,27 @@ app.on("web-contents-created", (e, wc) => {
   wc.on("will-attach-webview", (ev) => ev.preventDefault());
 });
 app.on("window-all-closed", () => app.quit());
+// Rove's end. With its windows gone, what the account does not have yet is told first (account.cjs ending), LAST at most.
+// ended: once that has begun, what a second start calls: no more waiting, and Rove starts anew with its addresses
+const LAST = 3000;
+let ended = null, anew = null, waits = false; // waits: quit is asked for more than once (each window closed, and all of them)
 app.on("before-quit", (e) => {
-  if (!quitting) { keepAll(); quitting = true; } if (onClip) { e.preventDefault(); clearSecret().finally(() => app.quit()); } });
+  if (!quitting) { keepAll(); quitting = true; }
+  if (waits) { e.preventDefault(); return; }
+  const first = [];
+  if (onClip) first.push(clearSecret());
+  if (!ended && !windows.length && robin) first.push(robin.ending(new Promise((cut) => {
+    setTimeout(() => { log("계정에 다 못 전하고 끝냄"); cut(); }, LAST);
+    // (answered first: a second start that is not says it again to the new one, or ends it as hung)
+    ended = (urls) => { anew = [...(anew || []), ...urls]; setTimeout(cut, 100); };
+  })));
+  if (!first.length) return;
+  e.preventDefault();
+  waits = true;
+  Promise.allSettled(first).then(() => {
+    waits = false;
+    flushSaves();
+    if (anew) app.relaunch({ ...(updates ? { execPath: updates.exe() } : {}), args: [...process.argv.slice(1).filter((a) => a !== AGAIN && !opened([a]).length), ...anew] });
+    app.quit();
+  });
+});

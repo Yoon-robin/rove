@@ -8,7 +8,7 @@ globalThis.CHECK = (name, ok, got) => (ok ? "ok   " : "FAIL ") + name + ": " + J
 globalThis.SEARCH = R.toUrl("zzqq").replace("zzqq", "");`;
 export default [
   { js: H + `const go = { "example.com": "https://example.com", "news.ycombinator.com/item?id=1": "https://news.ycombinator.com/item?id=1", "foo.co.uk": "https://foo.co.uk", "test.ai": "https://test.ai", "readme.md": "https://readme.md",
-      "localhost:3000/x": "http://localhost:3000/x", "192.168.0.1": "http://192.168.0.1", "app.localhost:5173": "https://app.localhost:5173", "https://a.b/c": "https://a.b/c", "  example.com  ": "https://example.com",
+      "localhost:3000/x": "http://localhost:3000/x", "192.168.0.1": "http://192.168.0.1", "app.localhost:5173": "http://app.localhost:5173", "a.b.localhost/x": "http://a.b.localhost/x", "notlocalhost.com": "https://notlocalhost.com", "https://a.b/c": "https://a.b/c", "  example.com  ": "https://example.com",
       // measured in Brave 1.100 (brave://omnibox, 11-27): these are addresses there too
       "example.com/a b": "https://example.com/a%20b", "example.com/search?q=a b": "https://example.com/search?q=a%20b", "네이버.한국": "https://네이버.한국",
       "intranet/": "http://intranet/", "foo:8080": "http://foo:8080", "[::1]:8080": "http://[::1]:8080", "EXAMPLE.COM/A": "https://EXAMPLE.COM/A" };

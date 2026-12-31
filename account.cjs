@@ -21,7 +21,7 @@ const EVERY = 5 * 60e3;
 const PAST = 300;
 // the login of one of our services, by its cookie's name (server/member.mjs, mail.mjs); a second account's has more to it
 const LOGIN = /^(?:__Host-(cloud|rmweb|ai|get)|(cloud|rmweb|ai|get)_session)$/;
-const BACK = 60e3; // looked at again when the window comes to the front, at most this often
+const BACK = 10e3; // looked at again when the window comes to the front, at most this often
 
 // bookmarks, settings: { get(), set(v) }; settings' get gives { key: value } of those kept alike; both have it on the
 // disk when they return (and no older copy of what was deleted), false when they could not. lost: names of files whose last writing could not be read
@@ -31,6 +31,7 @@ function account({ origin, ses, files, lost, bookmarks, settings, sealed, tabs, 
   let who = null; // signed in on the web now
   const owed = new Set(); // what could not be put on the disk: the next time it is, whatever is new
   let letting = Promise.resolve(false); // being let in with another service's login: every one on its way
+  let leaving = null; // a signing out on its way
   let busy = null, again = false, fail = "", at = 0, looked = 0, soon = 0, asked = 0, wanted = 0;
   const save = (clean) => { const ok = files.save(NAME, meta, true); if (clean) files.renewCopies(NAME); return ok; };
   const strip = (list) => list.map(({ v, d, ...b }) => b);
@@ -196,7 +197,14 @@ function account({ origin, ses, files, lost, bookmarks, settings, sealed, tabs, 
   // signed out here: what this PC has first, so that it is so whatever comes next. The login ends on the server too
   // (in Mail, AI and Get with it), and the cookies of all of them go even when the server cannot be reached: one left
   // would sign in again
-  async function leave(keep) {
+  function leave(keep) {
+    const on = (leaving = left(keep).finally(() => { if (leaving === on) leaving = null; }));
+    return on;
+  }
+  async function dropLogins() {
+    for (const c of await logins().catch(() => [])) await ses.cookies.remove(`http${c.secure ? "s" : ""}://${c.domain.replace(/^\./, "")}/`, c.name).catch(() => {});
+  }
+  async function left(keep) {
     const gone = mine() && Promise.all([others.off(meta), far.off(meta)]);
     if (!mine()) { /* what is here is another account's: it stays that one's */ }
     else if (keep) { meta = { ...meta, on: false }; save(); }
@@ -208,7 +216,7 @@ function account({ origin, ses, files, lost, bookmarks, settings, sealed, tabs, 
     await gone;
     const r = await ask("logout", {});
     if (r.status !== 200) log("로그아웃을 서버에 못 알림: 이 PC에서만 나옴");
-    for (const c of await logins().catch(() => [])) await ses.cookies.remove(`http${c.secure ? "s" : ""}://${c.domain.replace(/^\./, "")}/`, c.name).catch(() => {});
+    await dropLogins();
     await look(true);
   }
 
@@ -216,12 +224,20 @@ function account({ origin, ses, files, lost, bookmarks, settings, sealed, tabs, 
     for (const o of [others, far]) { if (live === "in" && mine()) o.settle(meta); o.again(); }
   }
 
+  // Rove ends: what waited for its moment goes now, or the other PCs would have it only after the next start here.
+  // cut: no longer than this; a signing out that the server has not heard of by then still ends here
+  function ending(cut) {
+    clearTimeout(soon); soon = 0;
+    const told = going() && (busy || changes(local(), 1).list.length) ? run() : null;
+    return Promise.all([Promise.race([cut, Promise.allSettled([told, others.ending(), far.away(true)])]), leaving && Promise.race([leaving, cut.then(dropLogins)])]);
+  }
+
   let stirred = 0;
   function watch() {
     ses.cookies.on("changed", (_e, c) => {
       if (!isLogin(c)) return;
       clearTimeout(stirred);
-      stirred = setTimeout(() => look(true).then(() => run(true)), 700); // (a cookie renewed is nobody's use of it)
+      stirred = setTimeout(() => look(true).then(() => { othersAgain(); return run(true); }), 700); // (a cookie renewed is nobody's use of it)
     });
     look().then(() => { othersAgain(); return run(); });
     setInterval(() => { if (meta?.on) { run(true); othersAgain(); } }, EVERY).unref?.();
@@ -236,7 +252,7 @@ function account({ origin, ses, files, lost, bookmarks, settings, sealed, tabs, 
     return { live, user: shown?.user || "", display: shown?.display || "", face, on: !!meta?.on && !other, bound: !!meta && !other && !!shown,
       stopped: !!meta?.stopped && !!shown && !other, busy: !!busy, at, fail, waiting, other: other ? meta.who.user : "", tabs: others.state(other ? null : meta), visits: far.state(other ? null : meta) };
   }
-  return { state, look, run, changed, removed, connect, off, leave, watch, clear() { clear(); tell(); },
+  return { state, look, run, changed, removed, connect, off, leave, ending, away() { far.away(); }, watch, clear() { clear(); tell(); },
     tabs: { ...others, off() { others.off(meta); tell(); } },
     visits: { ...far, off() { far.off(meta); tell(); },
       // (another account signed in, now or since: what is deleted here is not deleted for this one's other Roves)

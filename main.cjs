@@ -3471,6 +3471,7 @@ function createWindow({ priv = false, restore = null, urls = [], page = null, ta
       Promise.resolve(askQuit(bw, going(), false)).then((yes) => { w.asked = false; if (yes && !w.gone) { w.leave = true; bw.close(); } });
       return;
     }
+    w.leaving = true; // "closed" comes some 35 ms later: nothing is opened in it any more
     if (quitting || priv) return;
     w.closedAt = { ...bw.getNormalBounds(), max: bw.isMaximized() }; // where Ctrl+Shift+T puts it back (gone by "closed")
     // the last normal window: what it has is kept for the next start
@@ -3653,8 +3654,10 @@ function testHooks() {
 
 // Rove started again: an address from Windows, or a new tab
 app.on("second-instance", (e, argv) => booted.then(() => {
-  if (ended) { ended(opened(argv.slice(1))); return; } // no window comes up in one that is ending: started anew after it
-  const w = lastNormal && !lastNormal.gone ? lastNormal : windows.find((x) => !x.private && !x.gone);
+  // no window comes up in one that is ending, or whose last window is on its way out: started anew after it
+  if (ended) { ended(opened(argv.slice(1))); return; }
+  if (quitting || (windows.length && windows.every((x) => x.leaving))) { startAnew(opened(argv.slice(1))); return; }
+  const stays = (x) => !!x && !x.private && !x.gone && !x.leaving, w = stays(lastNormal) ? lastNormal : windows.find(stays);
   if (!w) { createWindow({ urls: opened(argv.slice(1)) }); return; }
   use(w);
   if (win.isMinimized()) win.restore();
@@ -3668,19 +3671,23 @@ app.on("web-contents-created", (e, wc) => {
 });
 app.on("window-all-closed", () => app.quit());
 // Rove's end. With its windows gone, what the account does not have yet is told first (account.cjs ending), LAST at most.
-// ended: once that has begun, what a second start calls: no more waiting, and Rove starts anew with its addresses
+// ended: once that has begun, and to the very end of it, what a second start calls: no more waiting, and Rove starts anew
+// with its addresses (another that comes after that finds the new one, as any second start does)
 const LAST = 3000;
-let ended = null, anew = null, waits = false; // waits: quit is asked for more than once (each window closed, and all of them)
+let ended = null, cut = () => {}, waits = false; // waits: quit is asked for more than once (each window closed, and all of them)
+const startAnew = (urls) => {
+  app.relaunch({ ...(updates ? { execPath: updates.exe() } : {}), args: [...process.argv.slice(1).filter((a) => a !== AGAIN && !opened([a]).length), ...urls] });
+  setTimeout(() => cut(), 100); // (answered first: a second start that is not says it again to the new one, or ends it as hung)
+};
 app.on("before-quit", (e) => {
   if (!quitting) { keepAll(); quitting = true; }
   if (waits) { e.preventDefault(); return; }
   const first = [];
   if (onClip) first.push(clearSecret());
-  if (!ended && !windows.length && robin) first.push(robin.ending(new Promise((cut) => {
-    setTimeout(() => { log("계정에 다 못 전하고 끝냄"); cut(); }, LAST);
-    // (answered first: a second start that is not says it again to the new one, or ends it as hung)
-    ended = (urls) => { anew = [...(anew || []), ...urls]; setTimeout(cut, 100); };
-  })));
+  if (!ended && !windows.length) {
+    ended = startAnew;
+    if (robin) first.push(robin.ending(new Promise((done) => { cut = done; setTimeout(() => { log("계정에 다 못 전하고 끝냄"); done(); }, LAST); })));
+  }
   if (!first.length) return;
   e.preventDefault();
   waits = true;
@@ -3688,7 +3695,6 @@ app.on("before-quit", (e) => {
   Promise.race([Promise.allSettled(first), new Promise((r) => setTimeout(r, LAST + 1000))]).then(() => {
     waits = false;
     flushSaves();
-    if (anew) app.relaunch({ ...(updates ? { execPath: updates.exe() } : {}), args: [...process.argv.slice(1).filter((a) => a !== AGAIN && !opened([a]).length), ...anew] });
     app.quit();
   });
 });

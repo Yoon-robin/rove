@@ -26,11 +26,16 @@ await R.exts.ready;`;
 export default [
   { js: H + `const tmp = fs.mkdtempSync(path.join(process.mainModule.require("node:os").tmpdir(), "rove-copied-"));
     globalThis.FOLDER = await OLDCOPY(tmp); const add = await R.exts.addFolder(FOLDER);
-    await W.updateExtensions(X.storeOnly(SES, DIR)); await sleep(300);
+    await W.updateExtensions(X.storeOnly(SES, DIR, () => false)); await sleep(300);
     const got = { add: add.ok, folder: fs.existsSync(path.join(FOLDER, "manifest.json")), beside: fs.readdirSync(path.dirname(FOLDER)), version: SX.getExtension(ID)?.version, path: SX.getExtension(ID)?.path };
     return CHECK("a folder one with the store's key: not updated, its folder kept, nothing put beside it", got.add && got.folder && got.beside.length === 1 && got.version === "0.0.1" && got.path === FOLDER, got);` },
   { js: `await R.exts.remove(ID); const own = await OLDCOPY(DIR); await SX.loadExtension(own);
-    await W.updateExtensions(X.storeOnly(SES, DIR)); await sleep(300);
+    await W.updateExtensions(X.storeOnly(SES, DIR, () => false)); await sleep(300);
     const e = SX.getExtension(ID); const got = { version: e?.version, inDir: !!e && e.path.startsWith(DIR), oldGone: !fs.existsSync(own), folderKept: fs.existsSync(path.join(FOLDER, "manifest.json")) };
     return CHECK("Rove's own install: updated from the store, the old version gone", got.version && got.version !== "0.0.1" && got.inDir && got.oldGone && got.folderKept, got);` },
+  { js: `await R.exts.remove(ID); const own = await OLDCOPY(DIR); const add = await R.exts.addFolder(own);
+    // Rove's own check, as when a window comes up five hours later
+    const now = Date.now; Date.now = () => now() + 6 * 3600e3; process.mainModule.require("electron").app.emit("browser-window-focus"); Date.now = now; await sleep(8000);
+    const got = { add: add.ok, kept: fs.existsSync(path.join(own, "manifest.json")), version: SX.getExtension(ID)?.version };
+    return CHECK("a folder one picked from inside Rove's own Extensions: not updated, kept", got.add && got.kept && got.version === "0.0.1", got);` },
 ];

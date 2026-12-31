@@ -121,7 +121,7 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
     log(`확장 프로그램 ${exts().length}개${Object.keys(off).length ? `, 꺼 둔 것 ${Object.keys(off).length}개` : ""}`);
     tellHeld(workers);
     // an update takes the old one out: not under a starting worker
-    Promise.race([Promise.all(workers.map((w) => w.up)), wait(3000)]).then(() => keepUpdated(ses, dir, log));
+    Promise.race([Promise.all(workers.map((w) => w.up)), wait(3000)]).then(() => keepUpdated(ses, dir, fromFolder, log));
   }).catch((e) => { tellHeld([]); log(`확장 프로그램을 못 불러옴: ${e.message}`); });
 
   const exts = () => sx.getAllExtensions();
@@ -266,12 +266,12 @@ async function wake(ses, ext) {
   return null;
 }
 // the library's own updater (5 hours apart, and when a window comes up), after the load
-function keepUpdated(ses, dir, log) {
+function keepUpdated(ses, dir, fromFolder, log) {
   let last = 0;
   const check = () => {
     if (Date.now() - last < 5 * 60 * 60e3) return;
     last = Date.now();
-    webStore.updateExtensions(storeOnly(ses, dir)).catch((e) => log(`확장 프로그램 업데이트 못 함: ${e.message}`));
+    webStore.updateExtensions(storeOnly(ses, dir, fromFolder)).catch((e) => log(`확장 프로그램 업데이트 못 함: ${e.message}`));
   };
   app.on("browser-window-focus", check);
   setInterval(check, 5 * 60 * 60e3).unref?.();
@@ -280,10 +280,11 @@ function keepUpdated(ses, dir, log) {
 // the session as the updater sees it: only the ones installed in dir. It takes every loaded one
 // with a web store key and update_url, puts the new version beside it (<path>/../..) and deletes
 // the old folder — so a folder copied from Chrome's Extensions (<id>/<version>_0) and loaded as a
-// folder one was deleted and replaced outside Rove. Chrome doesn't update unpacked ones either
-function storeOnly(ses, dir) {
+// folder one was deleted and replaced outside Rove. Chrome doesn't update unpacked ones either.
+// One the user picked by hand from inside dir is a folder one too (fromFolder)
+function storeOnly(ses, dir, fromFolder) {
   const sx = ses.extensions || ses;
-  const inDir = (e) => { const r = relative(dir, e.path); return !!r && !r.startsWith("..") && !isAbsolute(r); };
+  const inDir = (e) => { const r = relative(dir, e.path); return !!r && !r.startsWith("..") && !isAbsolute(r) && !fromFolder(e.path); };
   return { extensions: {
     getAllExtensions: () => sx.getAllExtensions().filter(inDir),
     getExtension: (id) => sx.getExtension(id),

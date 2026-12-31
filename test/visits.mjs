@@ -63,6 +63,8 @@ try {
     check("asked again at once: not asked; nothing new: not drawn again", fresh === 0 && A.taken - seen <= 2 && A.sees() === "5,4,3,파일,2,1", { fresh }); }
   { A.list.push(v(6)); A.t.changed(); await A.turn(); const soon = A.sent.filter((s) => s.box).length; A.t.again(); await A.turn(); check("a visit alone does not send it all at once", A.sent.filter((s) => s.box).length === soon, soon); }
   await all(A, B);
+  { const n = A.sent.length; A.start(); let let_go; A.late = new Promise((r) => { let_go = r; }); for (let i = 0; i < 6; i++) { A.t.again(); await wait(20); } A.late = null; let_go(); await A.turn(); await wait(50); await A.turn();
+    check("looked at again and again while the server is slow: asked once", A.sent.length - n <= 2, A.sent.length - n); }
 
   // one address deleted
   A.t.again(); A.forget(3); const here = A.sees(); await wait(2300); await A.turn(); const urls = A.disk(); await all(B);

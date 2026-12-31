@@ -860,7 +860,7 @@ function drawAccount() {
       body = `${who}<hr>
         <div class="switchrow">${icon("star")}<span>즐겨찾기와 설정 맞추기</span><button class="rk-switch" role="switch" data-do="sync" aria-checked="${a.on}" aria-label="즐겨찾기와 설정 맞추기"${a.live === "in" || a.on ? "" : " disabled"}></button></div>
         ${line ? `<div class="switchrow site"><small class="line${line.bad ? " alarm" : ""}" role="status">${esc(line.text)}</small></div>` : ""}
-        ${a.on ? kinds.map(([k, ico, name, other], i) => `<div class="switchrow">${icon(ico)}<span>${name}</span><button class="rk-switch" role="switch" data-do="${k}" aria-checked="${a[k].on}" aria-label="${name}"${a.live === "in" || a[k].on ? "" : " disabled"}></button></div>${asks[i] === "other" ? needs(other, `${k}-start`) : ""}`).join("") : ""}
+        ${a.on ? kinds.map(([k, ico, name, other], i) => `<div class="switchrow">${icon(ico)}<span>${name}</span><button class="rk-switch" role="switch" data-do="${k}" aria-checked="${a[k].on}" aria-label="${name}"${a.live === "in" || a[k].on ? "" : " disabled"}></button></div>${asks[i] === "other" ? needs(other, `${k}-start`) : asks[i] === "away" && a.live === "in" && !["away", "server"].includes(a.fail) ? needs("맞추지 못했어요") : ""}`).join("") : ""}
         ${asks.includes("vault") ? needs("RobinPass를 열어야 해요") : ""}
         ${asks.some((n) => n === "vault" || n === "other") ? `<div class="acts">${button("vault", "RobinPass 열기", true)}</div>` : ""}
         ${a.on && a.live === "out" ? `<div class="acts">${button("signin", "다시 로그인", true)}</div>` : ""}

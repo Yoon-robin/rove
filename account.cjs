@@ -238,7 +238,9 @@ function account({ origin, ses, files, lost, bookmarks, settings, sealed, tabs, 
   }
   return { state, look, run, changed, removed, connect, off, leave, watch, clear() { clear(); tell(); },
     tabs: { ...others, off() { others.off(meta); tell(); } },
-    visits: { ...far, off() { far.off(meta); tell(); }, gone: (url) => far.gone(meta, url), wipe: () => far.wipe(meta), get all() { return !!meta?.visits; } },
+    visits: { ...far, off() { far.off(meta); tell(); },
+      // (another account signed in, now or since: what is deleted here is not deleted for this one's other Roves)
+      gone(url) { if (this.all) far.gone(meta, url); }, wipe() { if (this.all) far.wipe(meta); }, get all() { return !!meta?.on && !!meta.visits && mine(); } },
     // RobinPass was opened, or signed out of
     vaultOpened() { others.vaultOpened(); far.vaultOpened(); },
     forget() { others.forget(meta); far.forget(meta); },

@@ -4,7 +4,7 @@
 // A test that needs a profile already lived in also exports before(home, runOnce): it runs ahead of the
 // start; runOnce(ms) starts Rove there for that long (an extension's worker is registered in the first start).
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
@@ -21,7 +21,9 @@ const port = await new Promise((r) => { const s = createServer().listen(0, "127.
 // ROVE_ARG: one more switch for Electron (spell-offline.mjs: --log-net-log=…)
 const extra = process.env.ROVE_ARG ? [process.env.ROVE_ARG] : [];
 const exe = process.env.ROVE_EXE || join(APP, "node_modules", "electron", "dist", "electron.exe");
-const env = { ...process.env, ROVE_TEST: "1", ROVE_HOME: home, ROVE_START: process.env.ROVE_START || "", ...more };
+// (what a test writes to %TEMP% inside Rove goes with the profile)
+const temp = join(home, "temp"); mkdirSync(temp);
+const env = { ...process.env, TEMP: temp, TMP: temp, ROVE_TEST: "1", ROVE_HOME: home, ROVE_START: process.env.ROVE_START || "", ...more };
 await before?.(home, async (ms) => {
   const c = spawn(exe, process.env.ROVE_EXE ? extra : [...extra, APP], { env, stdio: "ignore" }), gone = new Promise((r) => c.once("exit", r));
   await new Promise((r) => setTimeout(r, ms)); c.kill(); await gone;

@@ -33,7 +33,7 @@ const isWeb = (v) => typeof v?.url === "string" && /^https?:\/\//.test(v.url) &&
 // own: { get(): history.json's [{ url, title, at }], newest last; keep(f): only those stay }. files: files.cjs.
 // taken(): the others' changed. The others: boxes.cjs
 function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tell, log }) {
-  let kept = null, others = [], at = 0, toldAt = 0, news = true, soon = 0, changes = 0;
+  let kept = null, others = [], at = 0, toldAt = 0, news = true, soon = 0, changes = 0, looking = false;
   let unmarked = true; // waits has some without a mark yet
   let marks = new WeakMap(); // visit → its mark
   const box = boxes({ use: "visits", path: "history", owed: "untoldVisits", title: "방문 기록을", of, ask, save, vaultKey, protect, tell, log, last, push: () => sync(),
@@ -60,7 +60,7 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     gather(); write(true);
   }
   const write = (now) => files.save(NAME, kept, now);
-  function trim() { const all = Object.entries(kept.gone); if (all.length > MARKS) kept.gone = Object.fromEntries(all.sort((a, b) => b[1] - a[1]).slice(0, MARKS)); }
+  function trim(gone) { const all = Object.entries(gone); return all.length > MARKS ? Object.fromEntries(all.sort((a, b) => b[1] - a[1]).slice(0, MARKS)) : gone; }
   // (what was deleted goes from the boxes themselves: they are written down)
   function gather() {
     for (const b of Object.values(kept.boxes)) b.list = living(b.list);
@@ -92,7 +92,7 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     if (body.gone) {
       const said = unseal(body.gone, box.key, about(account, "gone", "")), add = {};
       for (const [m, when] of Object.entries(said)) if (when > (kept.gone[m] || 0)) add[m] = Math.min(when, Date.now());
-      Object.assign(kept.gone, add); trim();
+      kept.gone = trim(Object.assign(kept.gone, add));
       kept.owes = Object.entries(kept.gone).some(([m, when]) => when > (said[m] || 0));
       if (Object.keys(add).length) { fresh = true; if (kept.joined) own.keep((v) => !isGone(v, add)); }
     } else if (!body.goneRev && kept.goneRev) kept.owes = Object.keys(kept.gone).length > 0; // its disk went back to before
@@ -133,7 +133,7 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     for (let i = 0; i < 4; i++) {
       if (r && kept.owes) {
         const n = changes;
-        trim();
+        kept.gone = trim(kept.gone);
         if (!(r = await talk({ gone: seal(kept.gone, k, about(id, "gone", "")) }))) return;
         if (r.took && n === changes) { kept.owes = false; kept.waits = []; write(); }
         continue;
@@ -168,7 +168,7 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
       if (!Object.keys(gone).length) return true;
       goneRev = r.goneRev;
       if (r.gone) for (const [m, when] of Object.entries(unseal(r.gone, key, about(id, "gone", "")))) gone[m] = Math.max(when, gone[m] || 0);
-      if (!await talk({ gone: seal(gone, key, about(id, "gone", "")) })) return false;
+      if (!await talk({ gone: seal(trim(gone), key, about(id, "gone", "")) })) return false;
       if (r.took) return true;
     }
     return !!r.other;
@@ -203,15 +203,15 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     // signed out of RobinPass: what came sealed does not stay open here
     forget(m) { if (m?.visits) { open(m.visits); kept.boxes = {}; write(true); } box.forget(m); },
     start: () => sync(box.begin),
-    // looked at, or the window came to the front
-    again() { if (box.mine() && !within(at, FRESH)) sync(); },
+    // looked at (at each letter looked for in the list), or the window came to the front
+    again() { if (looking || !box.mine() || within(at, FRESH)) return; looking = true; sync().finally(() => { looking = false; }); },
     // a page was visited here
     changed() { if (!box.mine()) return; news = true; changes++; later(Math.max(SOON, toldAt + EVERY - Date.now())); },
     // the user deletes an address, or everything: here (own) it is gone already. m: account.json, signed out as well
     gone(m, url) { deleted(m, () => {
-      const s = protect.seal(JSON.stringify([url, Date.now()]));
+      const when = Date.now(), s = protect.seal(JSON.stringify([url, when]));
       if (s) kept.waits.push(s);
-      if (box.key) mark(url, Date.now()); else unmarked = true;
+      if (box.key) mark(url, when); else unmarked = true;
     }); },
     wipe(m) { deleted(m, () => Object.assign(kept, { wipe: Date.now(), gone: {}, owes: false, waits: [], boxes: {} })); },
     // every visit of the account, newest first: own ones and the others'

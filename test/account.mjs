@@ -118,11 +118,21 @@ export default !c ? [{ js: `return "ok    RobinCloud's server is not on this PC:
     return CHECK("signed out on the page: it waits, says so, keeps the bookmarks; the box does not come unasked, and 지우고 로그아웃 took this PC's tabs off the server", there.join() === "otherdevice1" && !by && back.join() === "둘" && !!asks && /다시 로그인/.test(box) && R.bookmarks.length === 1, { by, back, asks, box, there });` },
   { js: `await SIGN("bob"); await UNTIL(() => R.robin.state().other); R.showOverlay({ kind: "account" }); await UNTIL(BOX); await sleep(400); const box = await BOX();
     await R.shot(process.env.SHOTS ? process.env.SHOTS + "/other.png" : process.env.ROVE_HOME + "/s.png");
+    // what is deleted here meanwhile is this PC's to lose, not that account's other Roves'
+    const { ipcMain } = process.mainModule.require("electron"), e = { sender: R.win.webContents, senderFrame: R.win.webContents.mainFrame };
+    R.robin.meta.visits = { device: "thisdevice00" }; const all = R.snapshot().allVisits; ipcMain.emit("rove:forget", e, "https://made-up.example/here"); ipcMain.emit("rove:forget-all", e); await sleep(300);
+    const wrote = process.mainModule.require("node:fs").existsSync(process.env.ROVE_HOME + "/visits.json"), gone = R.history.length; delete R.robin.meta.visits;
+    if (all || wrote || gone) return CHECK("another account signed in: what is deleted is deleted here only", false, { all, wrote, gone });
     return CHECK("another account signs in: nothing goes to it till it is chosen", /ann@yoonrobin\\.xyz 것이에요/.test(box) && /합치기/.test(box) && R.robin.meta.who.user === "ann@yoonrobin.xyz", box);` },
   // our other service alone knows this browser: as with Mail, where most sign in
-  { js: `R.hideOverlay(); await R.robin.leave(false); await sleep(900); const out = R.robin.state().live; const status = await SIGN("ann", process.env.OTHER);
+  { js: `R.hideOverlay(); await R.robin.leave(false); await sleep(900); const out = R.robin.state().live; R.robin.meta.visits = { device: "thisdevice00" }; const all = R.snapshot().allVisits; delete R.robin.meta.visits; // (that other account gone again: still so)
+    const status = await SIGN("ann", process.env.OTHER);
     const user = await UNTIL(() => R.robin.state().user), jar = (await R.session().cookies.get({})).filter((c) => /_session$/.test(c.name)).map((c) => c.name + "@" + c.domain).sort();
     await R.robin.leave(false); const rest = (await R.session().cookies.get({})).filter((c) => /_session$/.test(c.name)).length; await sleep(900); await R.robin.look(); const after = R.robin.state();
     const page = await R.active.view.webContents.executeJavaScript("fetch('/api/sso/note', { method: 'POST' }).then((r) => r.status)");
-    return CHECK("signed in at another of our services only: signed in here too, and signed out stays so", out === "out" && status === 200 && user === "ann@yoonrobin.xyz" && jar.join() === "ai_session@ai.rove.localhost,cloud_session@cloud.rove.localhost" && !rest && after.live === "out" && !after.user, { out, status, user, jar, rest, after: after.live, page });` },
+    return CHECK("signed in at another of our services only: signed in here too, and signed out stays so", out === "out" && status === 200 && user === "ann@yoonrobin.xyz" && jar.join() === "ai_session@ai.rove.localhost,cloud_session@cloud.rove.localhost" && !rest && !all && after.live === "out" && !after.user, { out, all, status, user, jar, rest, after: after.live, page });` },
+  // what could not be matched is said once: by its own line, or by the one above when it is the same trouble
+  { js: `R.showOverlay({ kind: "account" }); await UNTIL(BOX); const line = (fail) => POP("(() => { state.account = { ...state.account, user: 'ann@yoonrobin.xyz', display: 'ann', live: 'in', on: true, at: Date.now(), fail: '" + fail + "', tabs: { on: true, need: 'away' }, visits: { on: true, need: '' } }; drawAccount(); return [...document.querySelectorAll('.pop.account small.line')].map((l) => l.innerText).join(' | '); })()");
+    const got = { "": await line(""), full: await line("full"), server: await line("server") };
+    return CHECK("the open tabs could not be matched: said, once", got[""] === "방금 맞췄어요 | 맞추지 못했어요" && got.full === "계정이 가득 찼어요 | 맞추지 못했어요" && got.server === "맞추지 못했어요", got);` },
 ];

@@ -6,6 +6,7 @@
 // and title only with "tabs", that site, or the tab the user pressed its button on ("activeTab").
 const { randomUUID } = require("node:crypto");
 const { ElectronChromeExtensions } = require("electron-chrome-extensions");
+const theirsToo = require("./extension-own.cjs");
 
 // a match pattern (https://*.example.com/*, <all_urls>): one without a port is every port, *.a.com is a.com too
 function matches(pattern, url) {
@@ -21,13 +22,16 @@ function matches(pattern, url) {
 const glob = (pattern, text) => new RegExp(`^${pattern.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^]*")}$`).test(text);
 
 // the namespaces an extension has to ask for
-const ASKED = { cookies: "cookies", contextMenus: "contextMenus", notifications: "notifications", webNavigation: "webNavigation" };
+const ASKED = { cookies: "cookies", contextMenus: "contextMenus", notifications: "notifications", webNavigation: "webNavigation",
+  bookmarks: "bookmarks", history: "history", topSites: "topSites", downloads: "downloads", sessions: "sessions", tabGroups: "tabGroups", search: "search" };
 
 // impl: main.cjs's own part: copyTab(wc) → [wc, win], moveTab(wc, win, index), pinTab(wc, yes), sleepTab(wc),
 // privateWindow(urls), tabWindow(wc) → win (a tab out into a window of its own), isPopup(win)
 // home: the address of a new tab
-// kept: { toMove: [id] whose storage.sync is still to be put right, menus: { id: { version, items } } }, keep() saves it
-function start({ ses, preload, impl, kept, keep }) {
+// own: Rove's bookmarks, visits, downloads … (extension-own.cjs); free(ext): one that is asked nothing
+// kept: { toMove: [id] whose storage.sync is still to be put right, menus: { id: { version, items } }, may: what the user
+// allowed each (extension-own.cjs) }, keep() saves it
+function start({ ses, preload, impl, own, free, kept, keep }) {
   // the library puts its own preload in as it starts: ours instead
   class Extensions extends ElectronChromeExtensions {
     async prependPreload() { for (const type of ["frame", "service-worker"]) ses.registerPreloadScript({ id: `rove-crx-${type}`, type, filePath: preload }); }
@@ -55,7 +59,7 @@ function start({ ses, preload, impl, kept, keep }) {
   const isTab = (x) => x && typeof x === "object" && "windowId" in x && "mutedInfo" in x;
   function eventFor(id, name, args) {
     const ext = sx.getExtension(id), need = ASKED[name.split(".")[0]];
-    if (!ext || (need && !has(ext, need))) return null;
+    if (!ext || (need && !(has(ext, need) && theirs.mayUse(ext, need)))) return null;
     if (name === "cookies.onChanged" && !cookieFor(ext, args[0].cookie)) return null;
     if (name === "tabs.onUpdated" && !knows(ext, args[2])) {
       const change = bare(args[1]);
@@ -242,7 +246,7 @@ function start({ ses, preload, impl, kept, keep }) {
   const popupOf = router.getHandler("browserAction.getPopup").callback;
   handle("browserAction.getPopup", (event, d) => { const p = popupOf(event, d || {}); return p ? new URL(p, `chrome-extension://${event.extension.id}/`).href : ""; });
   const off = new Map(); // extension → { null: is it off, tab: is it off there }
-  sx.on("extension-unloaded", (_e, ext) => off.delete(ext.id));
+  sx.on("extension-unloaded", (_e, ext) => { off.delete(ext.id); theirs.gone(ext.id); });
   const offs = ({ extension: { id } }) => { if (!off.has(id)) off.set(id, new Map()); return off.get(id); };
   handle("browserAction.disable", (event, tab = null) => { offs(event).set(tab, true); });
   handle("browserAction.enable", (event, tab = null) => { offs(event).set(tab, false); });
@@ -294,15 +298,25 @@ function start({ ses, preload, impl, kept, keep }) {
     turn.end();
   });
 
+  // ---- bookmarks, history, downloads, sessions, tab groups, search
+  const heard = (kind) => (kind === "tabs" ? router.listeners.has("tabs.onUpdated") : [...router.listeners.keys()].some((name) => name.startsWith(`${kind}.`)));
+  const theirs = theirsToo.start({ handle, tell: (name, ...args) => router.broadcastEvent(name, ...args), heard, A, has, may: kept.may, ids: (kept.ids ??= {}), keep, free, own, tabFor, wcOf, winOf, currentOf, told });
+  const listens = router.addListener.bind(router);
+  router.addListener = (listener, id, name) => { const kind = name.split(".")[0], first = !heard(kind); listens(listener, id, name); if (first) theirs.base(kind);
+    // one that only listens calls for nothing: it is asked about as it starts to
+    const ext = theirsToo.ASK.includes(kind) && sx.getExtension(id);
+    if (ext && has(ext, kind)) theirs.allow(ext, kind).catch(() => {});
+  };
+
   // ---- the ones to ask for, asked for
   for (const [name, h] of router.handlers) {
     const need = ASKED[name.split(".")[0]];
     if (!need) continue;
     const f = h.callback;
-    h.callback = (event, ...args) => { if (!has(event.extension, need)) throw new Error(`chrome.${name}: the extension has not asked for "${need}"`); return f(event, ...args); };
+    h.callback = (event, ...args) => { if (!has(event.extension, need)) throw new Error(`chrome.${name}: the extension has not asked for "${need}"`); return theirsToo.ASK.includes(need) && !theirs.mayUse(event.extension, need) ? theirs.allow(event.extension, need).then(() => f(event, ...args)) : f(event, ...args); };
   }
 
-  return { api, eventFor, press };
+  return { api, eventFor, press, theirs };
 }
 
 module.exports = { start, matches };

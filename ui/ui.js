@@ -547,6 +547,9 @@ function drawAsk() {
   $("askWho").title = $("askWho").textContent;
   $("askWhat").title = $("askWhat").textContent;
 }
+// what of Rove's own an extension asks for (extension-own.cjs ASK)
+const DATA = { history: "방문 기록", topSites: "자주 가는 사이트", bookmarks: "즐겨찾기", downloads: "내려받기" };
+const ofRove = (names) => { const all = Object.keys(DATA).filter((n) => names.includes(n)).map((n) => DATA[n]); return all.length && `${all.join("·")}${all.at(-1) === DATA.history ? "을" : "를"} 보고 바꿀 수 있음`; };
 // what each question says: icon, who, what, no, yes; without: its buttons not shown
 const ASKS = {
   // the first run: 기본 브라우저로 and 가져오기, whichever is left to do
@@ -554,8 +557,9 @@ const ASKS = {
     no: "가져오기", yes: "기본 브라우저로", without: [!a.from && "askNo", (state.isDefault || a.madeDefault) && "askYes"] }),
   // a blocker (declarativeNetRequest) installs but would block nothing: said before it is added. The warnings
   // first, reading every site before anything: a narrow window cuts the end of the line
-  extension: (a) => ({ warn: a.wontBlock, icon: a.wontBlock ? "alarm" : "plus", who: a.name,
-    what: [a.allSites && "모든 사이트의 내용을 읽고 바꿀 수 있음", a.wontBlock && "광고·요청 막기는 작동 안 함", "확장 프로그램"], no: "취소", yes: "추가", without: ["askShut"] }),
+  // use: it is here already, and calls for one of these the first time
+  extension: (a) => ({ warn: a.wontBlock, icon: a.wontBlock ? "alarm" : a.use ? "lock" : "plus", who: a.name,
+    what: [a.allSites && "모든 사이트의 내용을 읽고 바꿀 수 있음", a.wontBlock && "광고·요청 막기는 작동 안 함", ofRove(a.data), "확장 프로그램"], no: a.use ? "차단" : "취소", yes: a.use ? "허용" : "추가", without: ["askShut"] }),
   // a page that answers nothing, while another was asked for in its tab
   stuck: (a) => ({ warn: true, icon: "alarm", what: ["응답 없음", a.shared && `같은 사이트 탭 ${a.shared}개도 함께 끝남`], no: "기다리기", yes: "페이지 끝내기", without: ["askShut"] }),
   // a login just sent: RobinPass offers to keep it (main has the password, not this page)

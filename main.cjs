@@ -92,11 +92,13 @@ let updates = mine && !TEST ? updater({ mine, log, url: process.env.ROVE_UPDATE_
 const file = (name) => join(home, name);
 const { load, flush: flushSaves, keepCopies, renewCopies } = files;
 let robin = null; // the Robin 계정 (account.cjs), from "ready" on
+let marksAt = 0; // how many times the bookmarks changed
 let farVisits = 0; // how many times its other Roves' visits came: the list open on them is drawn again
 // true: on the disk already (now)
 function save(name, value, now) {
   const ok = files.save(name, value, now);
   if (name === "bookmarks.json" || name === "settings.json") robin?.changed();
+  if (name === "bookmarks.json") marksAt++;
   return ok;
 }
 let history = load("history.json", []); // [{ url, title, at }], newest last
@@ -317,6 +319,7 @@ function say() {
     const title = `${active?.title || "Rove"}${cur.private ? " · 비공개" : ""} - Rove`;
     if (win.getTitle() !== title) win.setTitle(title);
   });
+  exts?.look();
   saveTabs();
 }
 // the normal windows' tabs (a private window's are never kept); with none open, what was kept stays
@@ -366,8 +369,9 @@ function startWindows(list, again = false) {
   else { createWindow({}); closedTabs.push(...list.slice(-25)); }
 }
 // Ctrl+Shift+T and the tab menu: the newest closed thing — a tab, or a whole window
-function reopenClosed() {
-  const u = closed.pop();
+// u: that one of the closed list
+function reopenClosed(u = closed.at(-1)) {
+  if (closed.includes(u)) closed.splice(closed.indexOf(u), 1);
   if (u?.urls) createWindow({ restore: u });
   else if (u) {
     const f = u.from?.w === cur.id ? u.from : null; // closed in another window: at the end, as before
@@ -549,7 +553,7 @@ function closeTab(tab) {
   // kept (계속 받기, files coming down) the tab stays, as in Chrome — not an empty window
   if (tabs.length === 1 && cur.private) { win.close(); return; }
   // where it was too (its place, pin, group): Ctrl+Shift+T puts it back there, as Chrome and Brave do
-  if (webby(tab.failed || tab.url)) closed.push({ url: tab.failed || tab.url, nav: navOf(tab), from: { w: cur.id, at: i, pinned: !!tab.pinned, group: tab.group ? { ...groupOf(tab.group) } : null } });
+  if (webby(tab.failed || tab.url)) closed.push({ url: tab.failed || tab.url, title: tab.title, when: Date.now(), nav: navOf(tab), from: { w: cur.id, at: i, pinned: !!tab.pinned, group: tab.group ? { ...groupOf(tab.group) } : null } });
   if (closed.length > 25) closed.shift();
   tabs.splice(i, 1);
   if (split?.a === tab || split?.b === tab) split = null;
@@ -574,14 +578,23 @@ function closeTab(tab) {
 }
 
 function record(url, title) {
-  if (!webby(url) || cur?.private) return;
-  const last = history[history.length - 1];
-  if (last && last.url === url && Date.now() - last.at < 30 * 60e3) { last.title = title || last.title; last.at = Date.now(); } else history.push({ url, title: title || url, at: Date.now() });
+  if (webby(url) && !cur?.private) visit(url, title);
+}
+function visit(url, title) {
+  const last = history[history.length - 1], again = last?.url === url && Date.now() - last.at < 30 * 60e3;
+  if (again) { last.title = title || last.title; last.at = Date.now(); } else history.push({ url, title: title || url, at: Date.now() });
   if (history.length > HISTORY_MAX) { history = history.slice(-HISTORY_MAX); keepIcons(); }
   save("history.json", history);
   robin?.visits.changed();
+  if (!again) exts?.visited(history.at(-1));
 }
-function keepOnly(left) { history = left; save("history.json", history, true); saveTabs(true); keepIcons(true); renewCopies("history.json", "tabs.json", "icons.json"); }
+function keepOnly(left) {
+  const had = history;
+  history = left; save("history.json", history, true); saveTabs(true); keepIcons(true); renewCopies("history.json", "tabs.json", "icons.json");
+  exts?.unvisited(had, left);
+}
+function forgetPage(url) { keepOnly(history.filter((h) => h.url !== url)); robin?.visits.gone(url); }
+function forgetAll() { keepOnly([]); robin?.visits.wipe(); }
 // newest first: a list kept newest last, and every visit, with those in the account's other Roves (visits.cjs)
 function* fromLast(list) { for (let i = list.length - 1; i >= 0; i--) yield list[i]; }
 const visited = () => robin?.visits.newest() || fromLast(history);
@@ -985,6 +998,17 @@ function ungroup(id) {
   cluster();
   tell();
 }
+// the group to another place in the strip: at, among the other tabs
+function groupMove(id, at) {
+  const those = members(id), rest = tabs.filter((t) => t.group !== id), pins = rest.filter((t) => t.pinned).length;
+  const to = at < 0 ? rest.length : Math.max(pins, Math.min(at, rest.length));
+  if (rest[to - 1]?.group && rest[to - 1].group === rest[to]?.group) throw new Error("Cannot move the group to an index that is in the middle of another group.");
+  rest.splice(to, 0, ...those);
+  if (rest.every((t, i) => t === tabs[i])) return false;
+  tabs.splice(0, tabs.length, ...rest);
+  tell();
+  return true;
+}
 function groupClose(id) {
   atOnce(() => { for (const t of members(id)) closeTab(t); });
 }
@@ -1228,7 +1252,7 @@ function tabItems(tab) {
     { label: "다른 탭 닫기", enabled: tabs.some((t) => t !== tab && !t.pinned), click: () => shut(tabs.filter((t) => t !== tab && !t.pinned)) },
     { label: "오른쪽 탭 닫기", enabled: tabs.slice(i + 1).some((t) => !t.pinned), click: () => shut(tabs.slice(i + 1).filter((t) => !t.pinned)) },
     { type: "separator" },
-    { label: closed.at(-1)?.urls ? "닫은 창 다시 열기" : "닫은 탭 다시 열기", enabled: closed.length > 0, click: reopenClosed },
+    { label: closed.at(-1)?.urls ? "닫은 창 다시 열기" : "닫은 탭 다시 열기", enabled: closed.length > 0, click: () => reopenClosed() },
   ];
 }
 function tabMenu(tab) {
@@ -1354,6 +1378,7 @@ function unstar(url) {
   keepIcons();
   tell();
 }
+function renameMark(b, title) { b.title = title.trim().slice(0, 300) || b.url; b.d = 1; save("bookmarks.json", bookmarks); tell(); }
 // Ctrl+Shift+D: every tab of the window kept (Chrome puts them in a folder; there are no folders here),
 // none taken off
 function starAll() {
@@ -1552,7 +1577,7 @@ function keyAction(input, fromBar = false) {
   const k = input.key.length === 1 ? input.key.toLowerCase() : input.key;
   const run = (f) => f;
   if (c && !input.shift && k === "t") return run(() => { newTab(HOME_PAGE); focusAddress(); });
-  if (c && input.shift && k === "t") return run(reopenClosed);
+  if (c && input.shift && k === "t") return run(() => reopenClosed());
   if (c && !input.shift && k === "n") return run(() => createWindow({}));
   if (c && input.shift && k === "n") return run(() => createWindow({ priv: true }));
   // Ctrl+Shift+W: the whole window, as in Chrome (Ctrl+Shift+T brings it back while another stays)
@@ -1770,7 +1795,7 @@ function messages() {
   on("rove:full", () => { fullTab = null; win.setFullScreen(!win.isFullScreen()); });
   handle("rove:history", (q) => { robin?.visits.again(); return historyDays(q).map(withIcon); });
   handle("rove:bookmarks", (q) => { const has = finder(String(q || "").trim()); return bookmarks.filter((b) => has(b.url + " " + b.title)).reverse().map(withIcon); });
-  on("rove:bookmark-rename", (url, title) => { const b = bookmarks.find((x) => x.url === url); if (!b || typeof title !== "string") return; b.title = title.trim().slice(0, 300) || b.url; b.d = 1; save("bookmarks.json", bookmarks); tell(); });
+  on("rove:bookmark-rename", (url, title) => { const b = bookmarks.find((x) => x.url === url); if (b && typeof title === "string") renameMark(b, title); });
   handle("rove:closed", () => closed.filter((u) => !u.urls).slice(-10).reverse().map((u) => u.url));
   handle("rove:import-from", () => importSources().map(({ list, ...x }) => x));
   handle("rove:import", (id) => importFrom(String(id)));
@@ -1811,44 +1836,19 @@ function messages() {
     everywhere(tell);
   });
   on("rove:start", (last) => { settings.start = last ? "last" : "home"; save("settings.json", settings); tell(); });
-  on("rove:forget", (url) => { keepOnly(history.filter((h) => h.url !== url)); robin?.visits.gone(String(url)); });
-  on("rove:forget-all", () => { keepOnly([]); robin?.visits.wipe(); });
+  on("rove:forget", (url) => forgetPage(String(url)));
+  on("rove:forget-all", forgetAll);
   on("rove:unstar", unstar);
   // a file gone since: no open, the list shows it as deleted
   const withFile = (id, then) => { const d = downloads.find((x) => x.id === id); if (d?.state !== "completed") return;
     there(d.path).then((ok) => { if (ok) then(d.path); else { filesGone.add(d.id); tell(); } }); };
   on("rove:download-open", (id) => withFile(id, (p) => shell.openPath(p)));
   on("rove:download-show", (id) => withFile(id, (p) => shell.showItemInFolder(p)));
-  // stopped, cancelled or deleted: the same address again from the start, as Chrome's 다시 시도 (its row
-  // gives way to the new one); a private one only while its private session is still there
-  on("rove:download-retry", (id) => {
-    const d = downloads.find((x) => x.id === id);
-    if (!d || d.state === "progressing" || d.asking || !webby(d.url) || (d.state === "completed" && !filesGone.has(d.id))) return;
-    // stopped after Chromium's own few tries: on from where it broke off (Chrome's 재개), not all of it again
-    if (d.state === "interrupted" && d.item?.canResume()) { d.item.resume(); return; }
-    const ses = d.private ? privateSes : rove();
-    if (!ses) return;
-    if (d.state === "interrupted" && d.rest && !d.item && !filesGone.has(d.id)) {
-      d.state = "progressing"; // pressed twice: once
-      try { ses.createInterruptedDownload(d.rest); return; } catch (e) { d.state = "interrupted"; log(`받던 것을 못 이음: ${e.message}`); }
-    }
-    if (d.rest && !d.item) unlink(d.rest.path).catch(() => { /* gone */ });
-    d.item?.cancel(); // a stopped one Chromium still holds that cannot go on: let it go, not two of one file
-    downloads = downloads.filter((x) => x !== d);
-    saveDownloads();
-    ses.downloadURL(d.url);
-    tell();
-  });
+  on("rove:download-retry", (id) => retryDownload(downloads.find((x) => x.id === id)));
   on("rove:download-cancel", (id) => { const d = downloads.find((x) => x.id === id); d?.item?.cancel(); });
   on("rove:download-pause", (id, yes) => { const d = downloads.find((x) => x.id === id); if (d?.state !== "progressing" || !d.item) return; if (yes) d.item.pause(); else d.item.resume(); tell(); });
   on("rove:download-dir", () => pickDownloadDir());
-  on("rove:downloads-clear", () => {
-    const left = downloads.filter((d) => d.state === "progressing" || !mineKind(d));
-    const cleared = downloads.filter((d) => !left.includes(d));
-    downloads = left;
-    for (const d of cleared) if (d.item) d.item.cancel(); else if (d.rest) unlink(d.rest.path).catch(() => { /* gone */ });
-    saveDownloads(); tell();
-  });
+  on("rove:downloads-clear", () => clearDownloads((d) => d.state !== "progressing" && mineKind(d)));
   on("rove:keys", (input) => keys(input || {}));
   on("rove:answer", (id, yes, keep) => answer(Number(id), !!yes, keep !== false));
   handle("rove:sites", () => Object.entries(gr()).map(([origin, g]) => ({ origin, host: hostOf(origin) || origin, ...g })).concat([...new Set([...settings.allow, ...(cur?.private ? privSites.allow : [])])].map((h) => ({ origin: "", host: h, ads: false }))));
@@ -2073,23 +2073,63 @@ function markWeb(path, url, priv) {
   const host = !priv && webby(url) ? new URL(url).origin + "/" : "about:internet";
   try { writeFileSync(`${path}:Zone.Identifier`, `[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=${host}\r\n`); } catch { /* not NTFS */ }
 }
+// stopped, cancelled or deleted: the same address again from the start, as Chrome's 다시 시도 (its row
+// gives way to the new one); a private one only while its private session is still there
+function retryDownload(d) {
+  if (!d || d.state === "progressing" || d.asking || !webby(d.url) || (d.state === "completed" && !filesGone.has(d.id))) return;
+  // stopped after Chromium's own few tries: on from where it broke off (Chrome's 재개), not all of it again
+  if (d.state === "interrupted" && d.item?.canResume()) { d.item.resume(); return; }
+  const ses = d.private ? privateSes : rove();
+  if (!ses) return;
+  if (d.state === "interrupted" && d.rest && !d.item && !filesGone.has(d.id)) {
+    d.state = "progressing"; // pressed twice: once
+    try { ses.createInterruptedDownload(d.rest); return; } catch (e) { d.state = "interrupted"; log(`받던 것을 못 이음: ${e.message}`); }
+  }
+  if (d.rest && !d.item) unlink(d.rest.path).catch(() => { /* gone */ });
+  d.item?.cancel(); // a stopped one Chromium still holds that cannot go on: let it go, not two of one file
+  downloads = downloads.filter((x) => x !== d);
+  saveDownloads();
+  ses.downloadURL(d.url);
+  tell();
+}
+// off the list, what came of a stopped one too (a finished one's file stays)
+function clearDownloads(which) {
+  const cleared = downloads.filter(which);
+  downloads = downloads.filter((d) => !cleared.includes(d));
+  for (const d of cleared) if (d.item) d.item.cancel(); else if (d.rest) unlink(d.rest.path).catch(() => { /* gone */ });
+  saveDownloads(); tell();
+}
+// what an extension asked for (chrome.downloads), each known by a mark at the end of its address (what is after # is not
+// sent to the site), so that two of one address keep their own names. One that starts after its extension was told it did
+// not is not taken: nobody waits for it (a connection refused tells nothing at all)
+const asked = new Map(); // address with its mark → null: too late, or { url, name: [folder, ..., file] or null, over, saveAs, by, done, no }
+function downloadFor(ses, want, headers) {
+  return new Promise((done, no) => {
+    const marked = `${want.url}#rove-${nextId++}`, late = setTimeout(() => { asked.set(marked, null); no(new Error("The download did not start")); }, 120e3);
+    asked.set(marked, { ...want, done(d) { clearTimeout(late); done(d); }, no(e) { clearTimeout(late); no(e); } });
+    try { ses.downloadURL(marked, { headers }); } catch (e) { asked.get(marked).no(e); asked.delete(marked); }
+  });
+}
 function downloadsTo(ses, priv = false) {
   ses.on("will-download", (e, item, wc) => {
     const rested = downloads.find((x) => x.rest && !x.item && x.rest.path === item.getSavePath());
     if (rested) { Object.assign(rested, { item, held: rested.rest.path, keep: true, state: "progressing" }); follow(rested); item.resume(); tell(); return; }
     const from = tabOf(wc);
     if (from) use(from.w);
-    const to = downloadDir();
-    mkdirSync(to, { recursive: true });
-    const kind = runs(item.getFilename());
-    const d = { id: nextId++, item, name: "", path: freePath(to, item.getFilename()), url: item.getURL(), received: 0, total: item.getTotalBytes(), state: "progressing", at: Date.now(), runs: kind, private: priv };
+    const marked = item.getURLChain()[0], want = asked.get(marked), url = want ? item.getURL().replace(/#rove-\d+$/, "") : item.getURL();
+    asked.delete(marked);
+    if (want === null) { e.preventDefault(); return; }
+    const to = join(downloadDir(), ...(want?.name?.slice(0, -1) || [])), name = want?.name?.at(-1) || item.getFilename();
+    try { mkdirSync(to, { recursive: true }); } catch (err) { if (!want) throw err; e.preventDefault(); want.no(new Error("Invalid filename")); return; } // (a file has that folder's name)
+    const kind = runs(name), over = want?.over === "overwrite";
+    const d = { id: nextId++, item, name: "", path: over ? join(to, name) : freePath(to, name), url, first: want?.url, mime: item.getMimeType(), by: want?.by, picked: over, received: 0, total: item.getTotalBytes(), state: "progressing", at: Date.now(), runs: kind, private: priv };
     d.name = parse(d.path).base;
     // 매번 묻기 (Chrome's and Brave's 다운로드 전에 각 파일의 저장 위치 확인): the path has to be set now,
     // so it comes down under a name of its own while the save dialog is up, and goes where it was put after.
     // A program waits in Rove's own folder until a yes; the rest in the download folder (Chrome's
     // Unconfirmed NNN.crdownload), so it fills the drive that folder is on, not C:, and a pick there is a rename
-    const where = !!settings.askWhere;
-    if (kind || where) {
+    const where = !!(settings.askWhere || want?.saveAs || (want?.over === "prompt" && existsSync(join(to, name))));
+    if (kind || where || over) { // (over: the file there stays till the new one is whole)
       const held = kind ? join(home, "held") : to;
       mkdirSync(held, { recursive: true });
       d.held = join(held, kind ? `${d.id}-${d.name}` : `Unconfirmed ${d.id}.rovepart`);
@@ -2098,8 +2138,10 @@ function downloadsTo(ses, priv = false) {
     if (kind) {
       d.asking = true;
       asks.push({ id: nextId++, kind: "download", tab: null, host: hostOf(d.url), what: [kind], name: d.name, d });
-    } else if (where) d.keep = true;
+    } else if (where || over) d.keep = true;
     downloads.push(d);
+    exts?.look("downloads");
+    want?.done(d);
     if (where) chooseWhere(d);
     if (wc) setImmediate(() => leaveEmpty(wc));
     follow(d);
@@ -2164,6 +2206,7 @@ async function leaveEmpty(wc) {
 }
 function finish(d, state) {
   d.state = state;
+  d.end = Date.now();
   delete d.rest;
   if (state === "completed") markWeb(d.path, d.url, d.private);
   if (d.private && !privateSes) downloads = downloads.filter((x) => x !== d); // its private windows are all closed
@@ -2277,6 +2320,7 @@ function accountStart(ses) {
       get: () => bookmarks,
       set(list, deleted) {
         bookmarks = list;
+        marksAt++;
         const ok = files.save("bookmarks.json", bookmarks, true);
         const clean = !deleted || renewCopies("bookmarks.json");
         if (deleted) keepIcons();
@@ -2605,11 +2649,12 @@ let asks = []; // { id, kind: "site" | "download", tab, origin, host, what: [key
 let privGrants = {}; // a private window's answers, gone with it
 const gr = () => (cur?.private ? privGrants : grants);
 const keepGrants = () => { if (!cur?.private) save("permissions.json", grants); };
-// a held download is asked about in the windows of its kind only (its name is a private window's)
-const asking = () => asks.find((a) => (a.kind === "download" && mineKind(a.d)) || a.tab === active) || asks.find((a) => a.kind === "welcome") || null;
+// a held download is asked about in the windows of its kind only (its name is a private window's); an extension's use
+// of Rove's own things (askUse) is no page's: in the normal windows till it is answered, whatever they go to
+const asking = () => asks.find((a) => (a.kind === "download" && mineKind(a.d)) || a.tab === active) || (!cur?.private && asks.find((a) => a.use)) || asks.find((a) => a.kind === "welcome") || null;
 // another program's link: kept for an https site only, as Chrome; popups for a page with a site (not data:)
 const keepable = (a) => a.what?.[0] === "popups" ? !!a.origin : a.what?.[0] !== "external" || /^https:\/\//.test(a.origin || "");
-const plainAsk = (a) => ({ id: a.id, kind: a.kind, host: a.host, what: a.what, name: a.name || "", error: a.error || "", scheme: a.scheme || "", allSites: !!a.allSites, wontBlock: !!a.wontBlock, keepable: keepable(a), count: a.count || 0, shared: a.shared || 0, from: a.from || "", madeDefault: !!a.madeDefault });
+const plainAsk = (a) => ({ id: a.id, kind: a.kind, host: a.host, what: a.what, name: a.name || "", error: a.error || "", scheme: a.scheme || "", allSites: !!a.allSites, wontBlock: !!a.wontBlock, data: a.data || [], use: !!a.use, keepable: keepable(a), count: a.count || 0, shared: a.shared || 0, from: a.from || "", madeDefault: !!a.madeDefault });
 function dropAsks(tab) {
   if (share?.tab === tab) dropShare();
   const gone = asks.filter((a) => a.tab === tab);
@@ -3265,12 +3310,87 @@ function startExtensions(ses) {
   if (!app.isPackaged) require("./tools/actions-preload.cjs").refresh(actions); // a release has it built in
   const normal = (w) => w && !w.gone && !w.private;
   const own = (wc) => { const t = tabOf(wc); if (!t || t.w.gone) throw new Error("Tabs can only be edited in normal windows."); return t; };
+  // what puts these tabs elsewhere in the strip in use: each that went is told to the extensions (not those it pushed)
+  const placing = (those, f) => { const was = tabs.slice(), out = f(); for (const t of those) if (was.indexOf(t) !== tabs.indexOf(t)) exts?.placed(t.view.webContents, win, was.indexOf(t), tabs.indexOf(t)); return out; };
   const windowFor = (id) => windows.find((w) => normal(w) && w.win.id === id) || (normal(lastNormal) ? lastNormal : windows.find(normal));
   return require("./extensions.cjs").start({
     ses, dir: join(home, "Extensions"), actionsPreload: actions, log, confirm: askExtension,
     off: { ...settings.extOff }, saveOff(off) { settings.extOff = { ...off }; save("settings.json", settings); },
     folders: [...(settings.extFolders || [])].filter((p) => typeof p === "string"), saveFolders(f) { settings.extFolders = [...f]; save("settings.json", settings); },
     kept: load("extensions.json", null), keep(k) { save("extensions.json", k); },
+    own: {
+      marks: {
+        list: () => bookmarks, times: () => marksAt, drop: unstar,
+        add(url, title) {
+          const had = bookmarks.find((b) => b.url === url);
+          if (had) return had;
+          const b = { url, title: String(title || "").trim().slice(0, 300) || url, at: Date.now() };
+          bookmarks.push(b); save("bookmarks.json", bookmarks); tell();
+          return b;
+        },
+        set(b, { title, url }) {
+          if (url === b.url) { if (typeof title === "string") renameMark(b, title); return b; }
+          const to = { url, title: String(title ?? b.title).trim().slice(0, 300) || url, at: b.at };
+          robin?.removed([b]); // (to the account an address is the bookmark: one goes, another comes)
+          bookmarks = bookmarks.map((x) => (x === b ? to : x)); save("bookmarks.json", bookmarks, true); renewCopies("bookmarks.json"); keepIcons(); tell();
+          return to;
+        },
+      },
+      visits: { list: () => history, add: visit, drop: forgetPage, clear: forgetAll,
+        between(from, to) { keepOnly(history.filter((h) => h.at < from || h.at >= to)); robin?.visits.changed(); } },
+      sites: () => topSites().map(({ url, host }) => ({ url, title: host })),
+      files: {
+        list: () => downloads.filter((d) => !d.private), isGone: (d) => filesGone.has(d.id), look: checkFiles, retry: retryDownload,
+        get: ({ headers, ...want }) => downloadFor(ses, want, headers),
+        clear(ids) { clearDownloads((d) => !d.private && ids.includes(d.id)); },
+        async drop(d) {
+          // the one that came, not another put there since
+          const s = filesGone.has(d.id) ? null : await stat(d.path).catch(() => null);
+          if (!s || s.size !== d.received || s.mtimeMs > (d.end || s.mtimeMs) + 60e3) throw new Error("Download file already deleted");
+          await unlink(d.path); filesGone.add(d.id); tell(); },
+        show: (d) => shell.showItemInFolder(d.path), dir: () => shell.openPath(downloadDir()),
+        icon: (d, size) => app.getFileIcon(d.path, { size: size <= 16 ? "small" : "normal" }).then((i) => i.toDataURL()),
+      },
+      closed: { list: () => closedTabs,
+        // nth: one tab of a closed window alone
+        open(x, nth = null) {
+          const w = windows.find((v) => normal(v) && v.id === x.from?.w) || (normal(lastNormal) ? lastNormal : windows.find(normal));
+          if (nth != null) {
+            const one = { url: x.urls[nth], nav: x.nav?.[nth], from: { w: w?.id, pinned: x.pinned?.[nth] } }, on = x.urls[x.active];
+            for (const k of ["urls", "titles", "pinned", "group", "nav"]) x[k]?.splice(nth, 1);
+            x.active = Math.max(0, x.urls.indexOf(on));
+            if (!x.urls.length) closedTabs.splice(closedTabs.indexOf(x), 1);
+            return this.open(one);
+          }
+          if (!w) { if (closedTabs.includes(x)) closedTabs.splice(closedTabs.indexOf(x), 1); const n = x.urls ? createWindow({ restore: x }) : createWindow({ urls: [x.url] }); return x.urls ? { win: n.win } : { wc: n.tabs[0].view.webContents }; }
+          return within(w, () => { reopenClosed(x); return x.urls ? { win: windows.at(-1).win } : { wc: active.view.webContents }; });
+        } },
+      groups: {
+        list() { store(); return windows.filter(normal).flatMap((w) => w.groups.map((g) => ({ ...g, windowId: w.win.id }))); },
+        of() { store(); return new Map(windows.filter(normal).flatMap((w) => w.tabs.map((t) => [t.view.webContents.id, t.group ?? null]))); },
+        // these tabs into that group, or into a new one in that window. → its id
+        put(wcs, id, bw) {
+          store();
+          const w = windows.find((v) => normal(v) && (id ? v.groups.some((g) => g.id === id) : v.win === bw));
+          if (!w) throw new Error("Tabs can only be moved to and from normal windows.");
+          const those = wcs.map(own);
+          for (const t of those) if (t.w !== w) this.bring(t, w);
+          return within(w, () => placing(those, () => {
+            for (const t of those) { if (t.pinned) pin(t); if (id) groupAdd(t, id); else id = groupNew(t).id; }
+            return id;
+          }));
+        },
+        bring(t, w) { const from = t.w; if (takeTab(t)) atOnce(() => putTab(t, w)); if (!from.tabs.length) from.win.close(); },
+        out(wcs) { for (const t of wcs.map(own)) within(t.w, () => placing([t], () => groupOut(t))); },
+        in(id, f) { store(); return within(windows.find((w) => normal(w) && w.groups.some((g) => g.id === id)), f); },
+        set(id, what) { this.in(id, () => groupSet(id, what)); }, fold(id, yes) { this.in(id, () => groupFold(id, yes)); }, move(id, at) { return this.in(id, () => placing(members(id), () => groupMove(id, at))); },
+      },
+      search(words, where, wc) {
+        const url = toUrl(`? ${words}`), t = wc && own(wc), w = t?.w || (normal(lastNormal) ? lastNormal : windows.find(normal));
+        if (!w || where === "NEW_WINDOW") createWindow({ urls: [url] }); else within(w, () => { if (where === "NEW_TAB") newTab(url); else go(url, t || active); });
+      },
+      ask: askUse, unask,
+    },
     impl: {
       home: HOME_PAGE,
       isPopup: (bw) => extPopups.has(bw),
@@ -3318,7 +3438,7 @@ function startExtensions(ses) {
       assignTabDetails(details, wc) {
         const t = tabOf(wc);
         if (!t) return;
-        Object.assign(details, { pinned: !!t.pinned, discarded: !!t.asleep }, t.asleep && { title: t.title, url: t.url });
+        Object.assign(details, { pinned: !!t.pinned, discarded: !!t.asleep, groupId: t.group ?? -1 }, t.asleep && { title: t.title, url: t.url });
         const live = (get) => ({ get, set() {}, enumerable: true });
         Object.defineProperties(details, { index: live(() => t.w.tabs.indexOf(t)), active: live(() => t === (t.w === cur ? active : t.w.active)) });
       },
@@ -3352,16 +3472,33 @@ function extPopup(ses, url, d) {
   return bw;
 }
 // the web store's "Chrome에 추가": asked in that tab's ask bar, every time
-function askExtension({ name, allSites, wontBlock, wc }) {
+function askExtension({ name, allSites, wontBlock, data, wc }) {
   return new Promise((done) => {
     const tab = tabOf(wc);
     if (!tab || tab.w.gone) return done(false);
     use(tab.w);
-    asks.push({ id: nextId++, kind: "extension", tab, origin: "", host: "chromewebstore.google.com", what: [], name, allSites, wontBlock, done: [done] });
+    asks.push({ id: nextId++, kind: "extension", tab, origin: "", host: "chromewebstore.google.com", what: [], name, allSites, wontBlock, data, done: [done] });
     if (tab !== active) select(tab);
     layout();
     tell();
   });
+}
+
+// one that is here already and first calls for these (extension-own.cjs). unask: it was turned off or taken out
+function askUse({ id, name }, data) {
+  return new Promise((done) => {
+    asks.push({ id: nextId++, kind: "extension", use: id, tab: null, origin: "", host: "", what: [], name, data, done: [done] });
+    everywhere(layout);
+    tell();
+  });
+}
+function unask(id) {
+  const gone = asks.filter((a) => a.use === id);
+  if (!gone.length) return;
+  asks = asks.filter((a) => !gone.includes(a));
+  for (const a of gone) for (const f of a.done) f(null);
+  everywhere(layout);
+  tell();
 }
 
 // ---- windows ------------------------------------------------------------------------
@@ -3521,7 +3658,7 @@ function closedWindow(w) {
   // a normal window closed while another stays: Ctrl+Shift+T brings it back (as in Chrome); on quit,
   // tabs.json keeps it instead. A private window is never kept.
   const kept = !quitting && !w.private && windows.some((x) => x !== w && !x.private) ? windowKept(w) : null;
-  if (kept?.urls.length) { closedTabs.push(kept); if (closedTabs.length > 25) closedTabs.shift(); }
+  if (kept?.urls.length) { closedTabs.push({ ...kept, when: Date.now() }); if (closedTabs.length > 25) closedTabs.shift(); }
   w.gone = true;
   windows.splice(windows.indexOf(w), 1);
   if (share?.tab?.w === w) { const s = share; share = null; safe(() => s.answer(null)); }

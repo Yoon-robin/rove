@@ -177,6 +177,22 @@ function world(bridge) {
     TemplateType: names("basic image list progress"), PermissionLevel: names("granted denied"),
   });
 
+  // ---- Rove's own bookmarks, visits, downloads, closed tabs and tab groups (extension-own.cjs)
+  const OWN = {
+    bookmarks: ["create get getChildren getRecent getSubTree getTree move remove removeTree search update", "onChanged onChildrenReordered onCreated onImportBegan onImportEnded onMoved onRemoved"],
+    downloads: ["cancel download erase getFileIcon pause removeFile resume search show showDefaultFolder", "onChanged onCreated onErased"],
+    history: ["addUrl deleteAll deleteRange deleteUrl getVisits search", "onVisitRemoved onVisited"],
+    search: ["query"],
+    sessions: ["getRecentlyClosed restore", "onChanged"],
+    tabGroups: ["get move query update", "onCreated onMoved onRemoved onUpdated"],
+    topSites: ["get"],
+  };
+  for (const [ns, [calls, evs]] of Object.entries(OWN)) if (may.has(ns)) add(ns, { ...methods(ns, calls), ...(evs && events(ns, evs)) });
+  if (may.has("downloads")) add("downloads", { State: names("in_progress interrupted complete"), FilenameConflictAction: names("uniquify overwrite prompt") });
+  if (may.has("sessions")) add("sessions", { MAX_SESSION_RESULTS: 25 });
+  if (may.has("tabGroups")) add("tabGroups", { TAB_GROUP_ID_NONE: -1, Color: names("grey blue red yellow green pink purple cyan orange") });
+  add("tabs", methods("tabs", "group ungroup"));
+
   // ---- runtime, extension, permissions
   // (Electron never says an extension is installed, or that the browser has started: extensions.cjs does)
   add("runtime", { ...methods("runtime", "openOptionsPage"), ...events("runtime", "onInstalled onStartup") });
@@ -244,31 +260,25 @@ function world(bridge) {
   // ---- what Rove does not have. An extension that asks for one gets events that never come and calls that say so: it
   // was undefined, and the first line of a worker that listens to one (chrome.bookmarks.onCreated) took it all down
   const NOT_HERE = {
-    bookmarks: ["create get getChildren getRecent getSubTree getTree move remove removeTree search update", "onChanged onChildrenReordered onCreated onImportBegan onImportEnded onMoved onRemoved"],
     browsingData: ["remove removeAppcache removeCache removeCacheStorage removeCookies removeDownloads removeFileSystems removeFormData removeHistory removeIndexedDB removeLocalStorage removePasswords removeServiceWorkers removeWebSQL settings"],
     debugger: ["attach detach getTargets sendCommand", "onDetach onEvent"],
     desktopCapture: ["cancelChooseDesktopMedia chooseDesktopMedia"],
-    downloads: ["acceptDanger cancel download erase getFileIcon open pause removeFile resume search setShelfEnabled setUiOptions show showDefaultFolder", "onChanged onCreated onDeterminingFilename onErased"],
+    downloads: ["acceptDanger open setShelfEnabled setUiOptions", "onDeterminingFilename"],
     fontSettings: ["clearFont getDefaultFontSize getFont getFontList getMinimumFontSize setDefaultFontSize setFont setMinimumFontSize", "onDefaultFontSizeChanged onFontChanged onMinimumFontSizeChanged"],
     gcm: ["register send unregister", "onMessage onMessagesDeleted onSendError"],
-    history: ["addUrl deleteAll deleteRange deleteUrl getVisits search", "onVisitRemoved onVisited"],
     identity: ["clearAllCachedAuthTokens getAccounts getAuthToken getProfileUserInfo launchWebAuthFlow removeCachedAuthToken", "onSignInChanged"],
     pageCapture: ["saveAsMHTML"],
     readingList: ["addEntry query removeEntry updateEntry", "onEntryAdded onEntryRemoved onEntryUpdated"],
-    search: ["query"],
-    sessions: ["getDevices getRecentlyClosed restore", "onChanged"],
+    sessions: ["getDevices"],
     sidePanel: ["close getLayout getOptions getPanelBehavior open setOptions setPanelBehavior", "onClosed onOpened"],
     tabCapture: ["capture getCapturedTabs getMediaStreamId", "onStatusChanged"],
-    tabGroups: ["get move query update", "onCreated onMoved onRemoved onUpdated"],
-    topSites: ["get"],
     tts: ["getVoices isSpeaking pause resume speak stop", "onVoicesChanged"],
     userScripts: ["configureWorld execute getScripts getWorldConfigurations register resetWorldConfiguration unregister update"],
   };
   const notHere = (name) => asking(() => { throw new Error(`chrome.${name} is not available in Rove`); });
-  add("tabs", { group: notHere("tabs.group"), ungroup: notHere("tabs.ungroup") });
   const never = () => { const all = new Set(); return { addListener(f) { all.add(f); }, removeListener(f) { all.delete(f); }, hasListener: (f) => all.has(f), hasListeners: () => all.size > 0 }; };
   const blank = (ns, calls = "", evs = "") => Object.fromEntries([...calls.split(" ").filter(Boolean).map((n) => [n, notHere(`${ns}.${n}`)]), ...evs.split(" ").filter(Boolean).map((n) => [n, never()])]);
-  for (const [ns, [calls, evs]] of Object.entries(NOT_HERE)) if (may.has(ns) && !chrome[ns]) add(ns, blank(ns, calls, evs));
+  for (const [ns, [calls, evs]] of Object.entries(NOT_HERE)) if (may.has(ns) && (OWN[ns] || !chrome[ns])) add(ns, blank(ns, calls, evs));
   if (manifest.omnibox && !chrome.omnibox) add("omnibox", blank("omnibox", "setDefaultSuggestion", "onDeleteSuggestion onInputCancelled onInputChanged onInputEntered onInputStarted"));
   if (may.has("identity")) add("identity", { getRedirectURL: (path = "") => `https://${id}.chromiumapp.org/${path.replace(/^\//, "")}` });
   // a setting Chrome has and Rove does not let an extension change: it can be read so, as a policy's in Chrome

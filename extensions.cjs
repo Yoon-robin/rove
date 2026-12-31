@@ -20,6 +20,7 @@ const { rm } = require("node:fs/promises");
 const { isAbsolute, join, relative } = require("node:path");
 const { ElectronChromeExtensions } = require("electron-chrome-extensions");
 const extensionApi = require("./extension-api.cjs");
+const { wants } = require("./extension-own.cjs");
 const webStore = require("electron-chrome-web-store");
 
 const STORE = "https://chromewebstore.google.com/";
@@ -35,8 +36,8 @@ const NO_SWITCH = [
 const onStore = (url) => { try { return new URL(url).origin === new URL(STORE).origin; } catch { return false; } };
 
 // ses: the session the pages are in; dir: where installed extensions are kept;
-// impl: Rove's tabs and windows for chrome.tabs / chrome.windows (see main.cjs);
-// confirm({ name, id, allSites, wontBlock, wc }) → Promise<boolean>: asked before an install;
+// impl: Rove's tabs and windows for chrome.tabs / chrome.windows, own: its bookmarks, visits, downloads … (see main.cjs);
+// confirm({ name, id, allSites, wontBlock, data, wc }) → Promise<boolean>: asked before an install (data: what of those it asks for);
 // actionsPreload: the file that gives our toolbar <browser-action-list>;
 // off: { id: { name, version, path } } the ones turned off (kept installed, not loaded, as Chrome's
 // and Brave's switch on brave://extensions), saveOff(off) keeps it;
@@ -44,10 +45,10 @@ const onStore = (url) => { try { return new URL(url).origin === new URL(STORE).o
 // seen: { id: the version last told it is installed, null: here before Rove told any }, keep(kept) saves it;
 // folders: [path] the unpacked ones loaded from a folder (Brave's and Chrome's 압축해제된 확장 프로그램
 // 로드), saveFolders(folders) keeps them — loaded at each start from there, never deleted from disk
-function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff = () => {}, folders = [], saveFolders = () => {}, kept: was = null, keep = () => {} }) {
+function start({ ses, dir, impl, own, confirm, actionsPreload, log, off = {}, saveOff = () => {}, folders = [], saveFolders = () => {}, kept: was = null, keep = () => {} }) {
   const sx = ses.extensions || ses;
-  const kept = { toMove: [], menus: {}, seen: {}, ...was }, { seen } = kept;
-  const { api, eventFor, press } = extensionApi.start({ ses, preload: join(__dirname, "extension.preload.cjs"), impl, kept, keep: () => keep(kept) });
+  const kept = { toMove: [], menus: {}, seen: {}, may: {}, ...was }, { seen } = kept;
+  const { api, eventFor, press, theirs } = extensionApi.start({ ses, preload: join(__dirname, "extension.preload.cjs"), impl, own, free: (ext) => fromFolder(ext.path), kept, keep: () => keep(kept) });
   // the toolbar (our own screen, the default session) shows the icons through crx://
   ElectronChromeExtensions.handleCRXProtocol(session.defaultSession);
   session.defaultSession.registerPreloadScript({ id: "rove-actions", type: "frame", filePath: actionsPreload });
@@ -108,8 +109,10 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
     loadExtensions: false,
     autoUpdate: false,
     beforeInstall: async ({ id, localizedName, manifest, frame }) => {
-      const yes = await confirm({ id, name: localizedName || manifest?.name || id, allSites: allSites(manifest), wontBlock: blocksRequests(manifest), wc: (frame && webContents.fromFrame(frame)) || null }).catch(() => false);
+      const data = wants(manifest || {});
+      const yes = await confirm({ id, name: localizedName || manifest?.name || id, allSites: allSites(manifest), wontBlock: blocksRequests(manifest), data, wc: (frame && webContents.fromFrame(frame)) || null }).catch(() => false);
       log(`확장 프로그램 ${yes ? "추가" : "안 함"}: ${localizedName || id}`);
+      if (yes && data.length) { kept.may[id] = Object.fromEntries(data.map((n) => [n, true])); keep(kept); }
       return { action: yes ? "allow" : "deny" };
     },
   }).then(async () => {
@@ -133,7 +136,7 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
     if (started) wake(ses, ext).then((ok) => ok && wait(LISTENS).then(() => installed(ext.id, ok)));
     else old(ext.id); // before its first page: that one looks whether there is something to move
   });
-  const forget = (id) => { for (const all of [seen, kept.menus]) delete all[id]; kept.toMove = kept.toMove.filter((x) => x !== id); keep(kept); };
+  const forget = (id) => { for (const all of [seen, kept.menus, kept.may]) delete all[id]; kept.toMove = kept.toMove.filter((x) => x !== id); keep(kept); };
   const watched = new WeakSet();
   const noSwitch = (wc) => {
     if (watched.has(wc)) return;
@@ -141,7 +144,7 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
     wc.on("dom-ready", () => { if (onStore(wc.getURL())) wc.insertCSS(NO_SWITCH).catch(() => {}); });
   };
   return {
-    ready, router,
+    ready, router, look: theirs.look, visited: theirs.visited, unvisited: theirs.unvisited,
     // a page's view: told to the extensions as a tab of `bw` (a private one is not theirs)
     add(wc, bw) { if (wc.session === ses && !wc.isDestroyed()) { api.addTab(wc, bw); noSwitch(wc); } },
     select(wc) { if (wc.session === ses && !wc.isDestroyed()) api.selectTab(wc); },
@@ -168,6 +171,7 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
         saveOff(off);
         sx.removeExtension(id);
       } else if (yes && !e && off[id]) {
+        theirs.again(id);
         await wake(ses, await sx.loadExtension(off[id].path)); // (it is taken off the list as it loads; one that cannot be stays there)
       } else return false;
       log(`확장 프로그램 ${yes ? "켬" : "끔"}: ${id}`);
@@ -179,9 +183,9 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
       if (fromFolder(path)) return { error: "이미 불러온 폴더예요" };
       let e;
       try { e = await sx.loadExtension(path); } catch (err) { return { error: `불러오지 못했어요: ${err.message}` }; }
-      await wake(ses, e);
       folders.push(path);
       saveFolders(folders);
+      await wake(ses, e);
       log(`확장 프로그램 폴더에서 불러옴: ${e.name} (${path})`);
       return { ok: true, id: e.id, name: e.name };
     },

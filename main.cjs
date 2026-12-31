@@ -3630,7 +3630,8 @@ app.on("before-quit", (e) => {
   if (!first.length) return;
   e.preventDefault();
   waits = true;
-  Promise.allSettled(first).then(() => {
+  // (and no longer than that whatever hangs, the cookies or the clipboard: an unseen Rove would stay for good)
+  Promise.race([Promise.allSettled(first), new Promise((r) => setTimeout(r, LAST + 1000))]).then(() => {
     waits = false;
     flushSaves();
     if (anew) app.relaunch({ ...(updates ? { execPath: updates.exe() } : {}), args: [...process.argv.slice(1).filter((a) => a !== AGAIN && !opened([a]).length), ...anew] });

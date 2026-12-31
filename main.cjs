@@ -594,17 +594,20 @@ function keepIcon(tab, url = tab.url, icon = tab.favicon) {
 }
 
 // our letters for a page drawn as data: (it can load nothing of ours): the parts of Pretendard its words need
+const LETTERS = join(__dirname, "ui", "fonts");
 let faces = null;
-function lettersOf(text) {
-  const dir = join(__dirname, "ui", "fonts");
-  try {
-    faces ??= [...readFileSync(join(dir, "pretendard.css"), "utf8").matchAll(/url\(['"]?([^'")]+)['"]?\)[^}]*?unicode-range:\s*([^;}]+)/g)]
-      .map(([, src, ranges]) => ({ src, ranges, spans: ranges.split(",").map((r) => { const [a, b] = r.trim().slice(2).split("-"); return [parseInt(a, 16), parseInt(b || a, 16)]; }) }));
-    const codes = [...new Set(text)].map((c) => c.codePointAt(0));
-    return faces.filter((f) => codes.some((c) => f.spans.some(([a, b]) => c >= a && c <= b)))
-      .map((f) => `@font-face{font-family:"Pretendard Variable";font-weight:45 920;src:url(data:font/woff2;base64,${readFileSync(join(dir, f.src)).toString("base64")}) format("woff2");unicode-range:${f.ranges.trim()}}`).join("");
-  } catch (e) { log(`오류 화면 글꼴 못 읽음: ${e.message}`); return ""; }
+function facesOf(text) {
+  faces ??= [...readFileSync(join(LETTERS, "pretendard.css"), "utf8").matchAll(/url\(['"]?([^'")]+)['"]?\)[^}]*?unicode-range:\s*([^;}]+)/g)]
+    .map(([, src, ranges]) => ({ src, ranges, spans: ranges.split(",").map((r) => { const [a, b] = r.trim().slice(2).split("-"); return [parseInt(a, 16), parseInt(b || a, 16)]; }) }));
+  const codes = [...new Set(text)].map((c) => c.codePointAt(0));
+  return faces.filter((f) => codes.some((c) => f.spans.some(([a, b]) => c >= a && c <= b)));
 }
+const faceRule = (f, data, more = "") => `@font-face{font-family:"Pretendard Variable";${more}font-weight:45 920;src:url(data:font/woff2;base64,${data.toString("base64")}) format("woff2");unicode-range:${f.ranges.trim()}}`;
+function lettersOf(text) {
+  try { return facesOf(text).map((f) => faceRule(f, readFileSync(join(LETTERS, f.src)))).join(""); } catch (e) { log(`오류 화면 글꼴 못 읽음: ${e.message}`); return ""; }
+}
+// a whole article's: 20 to 30 files, read while the window goes on
+const lettersNow = async (text) => (await Promise.all(facesOf(text).map(async (f) => faceRule(f, await require("node:fs/promises").readFile(join(LETTERS, f.src)), "font-display:swap;")))).join("");
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 function errorPage(url, code, what) {
@@ -794,6 +797,8 @@ function wire(tab) {
     if (!tab.reader) tab.readable = false;
     if (!d.url.startsWith("data:")) { tab.failed = null; tab.crashed = false; }
   });
+  // reading mode's letters: with them in it the address would be longer than Chromium takes
+  on("did-navigate", (e, url) => { if (reader.isReader(url)) reader.dress(wc, url, lettersNow).catch((err) => log(`읽기 모드 글꼴 못 넣음: ${err.message}`)); });
   on("did-navigate", (e, url) => {
     if (!own()) return;
     leaveSite(tab, url); // sent on to another site on the way

@@ -187,18 +187,19 @@ body.full .side { display: none; }
 .ask { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 8px 0 18px; background: var(--rk-page); font-size: 13px; }
 .ask[hidden] { display: none; }
 .ask > .rk-ico { flex: none; width: 15px; height: 15px; color: var(--rk-accent); }
-.ask b { min-width: 0; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--rk-head); font-weight: var(--rk-w-strong); }
-.ask span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--rk-soft); }
+.ask b { flex: none; max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--rk-head); font-weight: var(--rk-w-strong); }
+/* the answers next to what is asked, as the find bar's: a wide window's other end is far from it */
+.ask span { min-width: 0; margin-right: 8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--rk-soft); }
 .ask .rk-btn { flex: none; min-width: 56px; }
-.ask .btn { width: 28px; height: 28px; }
+.ask .btn { width: 28px; height: 28px; margin-left: auto; }
 .ask .btn .rk-ico { width: 14px; height: 14px; }
 .ask.warn > .rk-ico { color: var(--rk-alarm-text); }
 /* a narrow window: who asks over what is asked, so neither is cut to a letter */
 @media (max-width: 640px) {
   .ask { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-auto-flow: column; grid-auto-columns: auto; align-content: center; gap: 0 6px; padding-left: 12px; font-size: 12px; line-height: 16px; }
   .ask > :not(b, span) { grid-row: 1 / 3; }
-  .ask b { grid-area: 1 / 2; max-width: none; align-self: end; }
-  .ask span { grid-area: 2 / 2; align-self: start; }
+  .ask b { grid-area: 1 / 2; min-width: 0; max-width: none; align-self: end; }
+  .ask span { grid-area: 2 / 2; margin: 0; align-self: start; }
   .ask .rk-btn { min-width: 48px; }
   /* tabs at the side: the question has the whole width, the list starts under it */
   body.vertical .ask { margin-left: 0; }

@@ -34,8 +34,17 @@ async function article(wc) {
   srcRead ??= source("Readability.js");
   const code = `${srcRead}
 ;(() => {
-  const a = new Readability(document.cloneNode(true), { charThreshold: 300 }).parse();
-  return a && a.content ? { title: a.title || document.title, byline: a.byline || "", site: a.siteName || location.hostname, content: a.content,
+  // the title again at the top of the article: Readability leaves it out, but knows no letter that is not a-z.
+  // Without the site's name after it when the page's own h1 has it so ("산길 일기 - 겨울 신문")
+  const bare = (s) => s.toLowerCase().replace(/\\s+/g, "");
+  const top = (el, h) => { const before = el.ownerDocument.createRange(); before.setStart(el, 0); before.setEndBefore(h); return before.toString().trim().length < 200; }; // (a date, a name)
+  let name = "";
+  const r = new Readability(document.cloneNode(true), { charThreshold: 300, serializer(el) {
+    const h = el.querySelector("h1, h2"), said = bare(h?.textContent || ""), title = r._articleTitle || "";
+    if (said && top(el, h) && (bare(title) === said || (bare(title.split(/\\s[-–—|:·»]\\s/)[0]) === said && [...document.querySelectorAll("h1")].some((x) => bare(x.textContent) === said)))) { name = h.textContent.trim().replace(/\\s+/g, " "); h.remove(); }
+    return el.innerHTML; } });
+  const a = r.parse();
+  return a && a.content ? { title: name || a.title || document.title, byline: a.byline || "", site: a.siteName || location.hostname, content: a.content,
     lang: document.documentElement.lang || "", dir: a.dir || "", length: a.length || 0 } : null;
 })()`;
   try { return await wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code }]); } catch { return null; }
@@ -46,12 +55,12 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 function page(a, url) {
   const minutes = Math.max(1, Math.round((a.length || 0) / 600));
   return `<!doctype html><html lang="${esc(a.lang)}"${a.dir ? ` dir="${esc(a.dir)}"` : ""}><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; media-src https: http:; style-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; media-src https: http:; style-src 'unsafe-inline'; font-src data:">
 <meta name="referrer" content="no-referrer"><meta name="color-scheme" content="dark"><title>${esc(a.title)}</title>
 <style>
 :root{--page:#0e0e10;--head:#f5f5f7;--text:#dcdce0;--soft:#a5a5aa;--line:#29292d;--hover:#18181b;--accent:#a595f7}
 html{background:var(--page)}body{margin:0;color:var(--text);font:450 18px/1.8 "Pretendard Variable",Pretendard,"Malgun Gothic","Segoe UI",sans-serif;word-break:keep-all;overflow-wrap:break-word}
-main{max-width:680px;margin:0 auto;padding:56px 24px 96px}
+main{max-width:680px;margin:0 auto;padding:56px 24px 96px;animation:wait .6s step-end}@keyframes wait{from,to{visibility:hidden}}
 header{margin-bottom:40px;padding-bottom:28px;border-bottom:1px solid var(--line)}
 .site{display:block;margin-bottom:14px;color:var(--soft);font-size:13px;font-weight:550;letter-spacing:.01em;text-decoration:none}
 .site:hover{color:var(--head)}
@@ -73,10 +82,24 @@ hr{border:0;border-top:1px solid var(--line);margin:2em 0}::selection{background
 const clean = (html) => String(html).replace(/<\/?(meta|base|link|form|iframe|frame|object|embed|script|noscript|style)\b[^>]*>/gi, "");
 
 // Chromium takes an address of up to 2 MB
+const START = "data:text/html;charset=utf-8;base64,";
 function dataUrl(html) {
-  const u = "data:text/html;charset=utf-8;base64," + Buffer.from(html, "utf8").toString("base64");
+  const u = START + Buffer.from(html, "utf8").toString("base64");
   return u.length < 2 * 1024 * 1024 ? u : null;
 }
-const isReader = (url) => typeof url === "string" && url.startsWith("data:text/html;charset=utf-8;base64,");
+const isReader = (url) => typeof url === "string" && url.startsWith(START);
+const textOf = (url) => Buffer.from(url.slice(START.length), "base64").toString("utf8");
 
-module.exports = { readable, article, page, dataUrl, isReader };
+// Its letters (letters(text): their CSS) come beside it: in it, the address would be longer than Chromium takes. The words
+// are shown once they are in them, or the lines would be set twice before the reader's eyes; in 0.6 s whatever happens (wait).
+async function dress(wc, url, letters) {
+  const here = () => !wc.isDestroyed() && wc.getURL() === url;
+  try {
+    const css = await letters(textOf(url));
+    if (!here()) return; // gone on to a site meanwhile: nothing of ours goes there
+    await wc.insertCSS(css);
+    await wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: "document.body.offsetHeight, document.fonts.ready.then(() => 1)" }]);
+  } finally { if (here()) await wc.insertCSS("main{animation:none!important}"); }
+}
+
+module.exports = { readable, article, page, dataUrl, isReader, dress };

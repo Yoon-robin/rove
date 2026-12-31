@@ -31,6 +31,7 @@ export default [
     return CHECK("다시 받기: the same file again, one row", got.before === 1 && got.rows === 1 && got.state === "completed" && got.body === "hello gone.txt", got);` },
   { js: `GET("stop.bin", "&slow"); await sleep(500); ALL("stop.bin")[0].item.cancel(); await sleep(500);
     await DRAWER(); const row = await ROW("stop.bin");
+    for (let i = 0; i < 100 && FS.existsSync(ALL("stop.bin")[0].path); i++) await sleep(50); // Chromium takes the half away in its own time; before that the new one is stop (1).bin
     await PRESS("stop.bin", "[data-retry]"); await sleep(4000); const rows = ALL("stop.bin");
     const got = { row, rows: rows.map((d) => d.state), body: rows[0] && FS.existsSync(rows[0].path) ? FS.readFileSync(rows[0].path, "utf8") : null };
     return CHECK("cancelled: 취소함 with 다시 받기, then all of it", row?.line === "취소함" && JSON.stringify(row.buttons) === '["다시 받기"]' && JSON.stringify(got.rows) === '["completed"]' && got.body === "first half second half", got);` },

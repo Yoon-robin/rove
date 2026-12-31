@@ -27,12 +27,15 @@ export default [
     R.settings.askWhere = true;
     DIALOG.showSaveDialog = async () => { await sleep(4000); return { canceled: false, filePath: to }; }; // picked after it is all in
     // only the stillness once it is all in counts: the test server itself sends from this process
-    let last = Date.now(), worst = 0; const tick = setInterval(() => { const t = Date.now(); if (R.downloads.some((x) => x.name === "big.bin" && x.done)) worst = Math.max(worst, t - last); last = t; }, 20);
+    // (beside, a thread of its own that does nothing: when it stands still at the same time, it was the PC, not Rove)
+    const pc = [], beside = new (process.mainModule.require("node:worker_threads").Worker)("let l = Date.now(); setInterval(() => { const t = Date.now(); if (t - l > 60) require('node:worker_threads').parentPort.postMessage([l, t]); l = t; }, 20)", { eval: true });
+    beside.on("message", (m) => pc.push(m)); const still = (a, b) => (b - a) - pc.reduce((n, [x, y]) => n + Math.max(0, Math.min(b, y) - Math.max(a, x)), 0), stops = [];
+    let last = Date.now(), worst = 0; const tick = setInterval(() => { const t = Date.now(); if (R.downloads.some((x) => x.name === "big.bin" && x.done)) if (t - last > 60) stops.push([last, t]); last = t; }, 20);
     R.active.view.webContents.downloadURL(BASE + "/f");
     const d0 = Date.now(); let d;
     while (Date.now() - d0 < 60000) { await sleep(100); d = R.downloads.find((x) => x.name === "big.bin" && x.path === to); if (d && d.state !== "progressing") break; }
-    await sleep(200); clearInterval(tick);
-    const got = { state: d?.state, size: FS.existsSync(to) ? FS.statSync(to).size : null, held: (() => { try { return FS.readdirSync(PATH.join(HOME, "held")); } catch { return []; } })(), worstMs: worst };
+    await sleep(300); clearInterval(tick); beside.terminate(); for (const [a, b] of stops) worst = Math.max(worst, still(a, b));
+    const got = { state: d?.state, size: FS.existsSync(to) ? FS.statSync(to).size : null, pc: pc.length, held: (() => { try { return FS.readdirSync(PATH.join(HOME, "held")); } catch { return []; } })(), worstMs: worst };
     SRV.closeAllConnections?.(); SRV.close(); FS.rmSync(dir, { recursive: true, force: true }); R.settings.askWhere = false;
     return CHECK("picked on another drive: it gets there whole and Rove never stands still over 100 ms while it goes over (was ~150 ms for 300 MB, ~600 ms for 1.2 GB)", got.state === "completed" && got.size === 300 << 20 && got.held.length === 0 && worst < 100, got);` },
   { js: H + `// the part waits in the download folder set (Chrome's Unconfirmed NNN.crdownload), not in Rove's own folder:

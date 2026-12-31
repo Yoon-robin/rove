@@ -925,6 +925,22 @@ function size(n) {
   if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
   return `${(n / 1024 ** 3).toFixed(2)} GB`;
 }
+function timeLeft(s) {
+  if (s < 60) return `${Math.max(1, Math.ceil(s))}초 남음`;
+  const m = Math.ceil(s / 60);
+  return m < 60 ? `${m}분 남음` : `${Math.floor(m / 60)}시간${m % 60 ? ` ${m % 60}분` : ""} 남음`;
+}
+
+const isGoing = (d) => d.state === "progressing" && !d.asking;
+const goingLine = (d) => `${d.paused ? "일시 정지 · " : ""}${size(d.received)}${d.total ? ` / ${size(d.total)}` : ""}${!d.paused && d.speed ? ` · ${size(d.speed)}/초${d.total ? ` · ${timeLeft((d.total - d.received) / d.speed)}` : ""}` : ""}`;
+// twice a second while a file comes: only its numbers. Drawn anew, its row would lose the keyboard, and a press half done
+function drawGoing() {
+  for (const d of (state.downloads || []).filter(isGoing)) {
+    const row = root.querySelector(`.item[data-dl="${d.id}"]`), meter = row?.querySelector(".rk-meter i");
+    if (row) row.querySelector("small").textContent = goingLine(d);
+    if (meter) meter.style.width = `${(d.received / d.total) * 100}%`;
+  }
+}
 
 let importing = null; // the browsers to bring bookmarks from (true: to ask, null: not asked)
 let dropping = null; // the extension whose 지우기 was pressed once (pressed again: gone)
@@ -976,12 +992,12 @@ async function drawDrawer() {
   } else {
     for (const d of list) {
       const going = d.state === "progressing";
-      const line = d.asking ? "받을지 기다리는 중" : going ? `${size(d.received)}${d.total ? ` / ${size(d.total)}` : ""}`
+      const line = d.asking ? "받을지 기다리는 중" : going ? "" // drawGoing()
         : d.gone ? "삭제됨"
         : d.state === "completed" ? `${size(d.received)} · ${time(d.at)}`
         : d.state === "cancelled" ? "취소함"
         : d.resumable ? `멈춤 · ${size(d.received)}${d.total ? ` / ${size(d.total)}` : ""}` : "멈춤";
-      const meter = going && d.total && !d.asking ? `<span class="rk-meter"><i data-p="${Math.round((d.received / d.total) * 100)}"></i></span>` : "";
+      const meter = going && d.total && !d.asking ? `<span class="rk-meter"><i></i></span>` : "";
       // only a finished one has a file to show; a cancelled, stopped or deleted one says so in its line, its
       // kind's mark gone faint (a × there read as a button), and can come down again (Chrome's 다시 시도)
       const done = d.state === "completed" && !d.gone;
@@ -991,10 +1007,10 @@ async function drawDrawer() {
       const again = /^https?:/i.test(d.url || "") ? `<button class="btn hover" data-retry="${d.id}" aria-label="${againLabel}" title="${againLabel}">${icon("refresh")}</button>` : "";
       // one waiting for a yes: the same 버리기·받기 as the ask bar, which this drawer covers
       const act = typeof d.asking === "number" ? `<button class="rk-btn rk-btn--small rk-btn--danger" data-keep="${d.asking}" data-yes="0">버리기</button><button class="rk-btn rk-btn--small rk-btn--primary" data-keep="${d.asking}" data-yes="1">받기</button>`
-        : going ? `<button class="btn" data-cancel="${d.id}" aria-label="취소" title="취소">${icon("close")}</button>`
+        : going ? (typeof d.paused !== "boolean" ? "" /* all here, its place still being asked or copied to */ : `<button class="btn" data-pause="${d.id}" aria-label="${d.paused ? "이어 받기" : "일시 정지"}" title="${d.paused ? "이어 받기" : "일시 정지"}">${icon(d.paused ? "play" : "pause")}</button><button class="btn" data-cancel="${d.id}" aria-label="취소" title="취소">${icon("close")}</button>`)
         : done ? `<button class="btn hover" data-show="${d.id}" aria-label="폴더에서 보기" title="폴더에서 보기">${icon("out")}</button>` : again;
       // only a finished file opens; the others are not buttons (their 다시 받기 is)
-      body += `<div class="item${lost ? " lost" : ""}" data-dl="${d.id}"${done ? ' role="button" tabindex="0"' : ""}>${icon(mark)}<div class="w"><b title="${esc(d.name)}">${esc(d.name)}</b><small class="${d.state === "interrupted" ? "alarm" : ""}">${line}</small>${meter}</div>${act}</div>`;
+      body += `<div class="item${lost ? " lost" : ""}" data-dl="${d.id}"${done ? ' role="button" tabindex="0"' : ""}>${icon(mark)}<div class="w"><b title="${esc(d.name)}">${esc(d.name)}</b><small class="rk-num${d.state === "interrupted" ? " alarm" : ""}">${line}</small>${meter}</div>${act}</div>`;
     }
   }
   // a search that found nothing says so (as tab find and RobinPass do), not that there is nothing at all
@@ -1007,13 +1023,26 @@ async function drawDrawer() {
     : panel === "downloads" ? `<footer><span class="where" title="${esc(state.downloadDir || "")}">받는 곳 <b>${esc((state.downloadDir || "").split(/[\\/]/).filter(Boolean).pop() || "")}</b></span><button class="rk-btn rk-btn--small" data-dir>바꾸기</button><label class="everytime">매번 묻기<button class="rk-switch" role="switch" data-ask-where aria-checked="${!!state.askWhere}" aria-label="받을 때마다 저장할 곳 묻기"></button></label>${list.some((d) => d.state !== "progressing") ? `<button class="rk-btn rk-btn--small" data-clear>목록 비우기</button>` : ""}</footer>`
     : panel === "extensions" ? `<footer>${extMsg ? `<span role="status">${esc(extMsg)}</span>` : ""}<button class="rk-btn rk-btn--small" data-ext-folder>폴더에서 불러오기</button><button class="rk-btn rk-btn--small" data-store>Chrome 웹 스토어</button></footer>`
     : panel === "bookmarks" ? `<footer>${importMsg ? `<span role="status">${esc(importMsg)}</span>` : ""}${importing ? `<button class="rk-btn rk-btn--small" data-import-done>돌아가기</button>` : `<button class="rk-btn rk-btn--small" data-import-ask>다른 브라우저에서 가져오기</button>`}</footer>` : "";
-  paint(`<div class="scrim"></div><aside class="pop drawer" aria-label="${NAMES[panel]}">
+  const html = `<div class="scrim"></div><aside class="pop drawer" aria-label="${NAMES[panel]}">
     <header><div class="rk-tabs" role="tablist">${Object.keys(NAMES).map((k) => `<button class="rk-tab" role="tab" data-panel="${k}" aria-selected="${k === panel}"${TAB[k] !== NAMES[k] ? ` aria-label="${NAMES[k]}"` : ""}>${TAB[k]}</button>`).join("")}</div>
       <button class="btn" data-shut aria-label="닫기" title="닫기">${icon("close")}</button></header>
     ${panel === "history" || (panel === "bookmarks" && !importing) ? `<div class="search"><input class="rk-input" id="q" type="search" placeholder="${panel === "history" ? "기록" : "즐겨찾기"} 찾기" value="${esc(query)}" spellcheck="false"></div>` : ""}
     <div class="list">${body || `<div class="rk-empty">${icon(searched ? "search" : panel === "downloads" ? "download" : panel === "bookmarks" ? "star" : panel === "sites" ? "lock" : panel === "extensions" ? "spark" : "clock")}${empty}</div>`}</div>
-    ${foot}</aside>`);
-  root.querySelectorAll("[data-p]").forEach((i) => { i.style.width = i.dataset.p + "%"; });
+    ${foot}</aside>`;
+  if (panel === "downloads" && !leaving && root.querySelector(".drawer")?.drawn === html) { drawGoing(); return; }
+  const at = document.activeElement?.closest?.(".item[data-dl]"), pressed = at && at !== document.activeElement
+    && [...document.activeElement.attributes].filter((a) => a.name.startsWith("data-")).map((a) => (a.name === "data-yes" ? `[data-yes="${a.value}"]` : `[${a.name}]`)).join("");
+  paint(html);
+  if (panel === "downloads") {
+    root.querySelector(".drawer").drawn = html;
+    drawGoing();
+    // the keyboard is on the same button again; that one gone (it finished, or was stopped), on the row's words: an Enter
+    // still held, or meant for 일시 정지, would open the file or get it all again
+    const row = at && root.querySelector(`.item[data-dl="${at.dataset.dl}"]`);
+    const words = row?.querySelector(".w");
+    if (words) words.tabIndex = -1;
+    if (row) (pressed ? row.querySelector(pressed) || words : row).focus({ preventScroll: true });
+  }
   root.querySelector(".scrim").addEventListener("mousedown", shut);
   root.querySelector("[data-shut]").addEventListener("click", shut);
   root.querySelectorAll("[data-panel]").forEach((b) => b.addEventListener("click", () => { panel = b.dataset.panel; query = ""; sure = false; importing = null; importMsg = null; dropping = null; renaming = null; draw(); }));
@@ -1054,6 +1083,7 @@ async function drawDrawer() {
   root.querySelectorAll("[data-unstar]").forEach((b) => b.addEventListener("click", () => { rove.send("rove:unstar", b.dataset.unstar); setTimeout(draw, 50); }));
   root.querySelectorAll("[data-cancel]").forEach((b) => b.addEventListener("click", () => rove.send("rove:download-cancel", Number(b.dataset.cancel))));
   root.querySelectorAll("[data-keep]").forEach((b) => b.addEventListener("click", () => rove.send("rove:answer", Number(b.dataset.keep), b.dataset.yes === "1")));
+  root.querySelectorAll("[data-pause]").forEach((b) => b.addEventListener("click", () => rove.send("rove:download-pause", Number(b.dataset.pause), !state.downloads.find((d) => d.id === Number(b.dataset.pause))?.paused)));
   root.querySelectorAll("[data-show]").forEach((b) => b.addEventListener("click", () => rove.send("rove:download-show", Number(b.dataset.show))));
   root.querySelectorAll("[data-retry]").forEach((b) => b.addEventListener("click", () => rove.send("rove:download-retry", Number(b.dataset.retry))));
   root.querySelectorAll("[data-site]").forEach((b) => b.addEventListener("click", () => { rove.send("rove:forget-site", b.dataset.site); setTimeout(draw, 50); }));

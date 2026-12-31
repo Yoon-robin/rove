@@ -261,7 +261,8 @@ function snapshot() {
     askWhere: !!settings.askWhere,
     // resumable: stopped (the network went), what came down is kept and it can go on from there
     downloads: downloads.filter(mineKind).slice(-30).map((d) => (d.state === "completed" && filesGone.has(d.id) ? { ...plain(d), gone: true }
-      : d.state === "interrupted" && d.item?.canResume() ? { ...plain(d), resumable: true } : plain(d))),
+      : d.state === "interrupted" && d.item?.canResume() ? { ...plain(d), resumable: true }
+      : d.item ? { ...plain(d), paused: d.item.isPaused(), speed: d.item.getCurrentBytesPerSecond() } : plain(d))),
     full: !!(win?.isFullScreen() && fullTab),
     version: mine?.version || app.getVersion(),
     update: updates ? (({ ready, downloading, checking, checkedAt, error }) => ({ ready, downloading, checking, checked: !!checkedAt, error }))(updates.state()) : null,
@@ -1831,6 +1832,7 @@ function messages() {
     tell();
   });
   on("rove:download-cancel", (id) => { const d = downloads.find((x) => x.id === id); d?.item?.cancel(); });
+  on("rove:download-pause", (id, yes) => { const d = downloads.find((x) => x.id === id); if (d?.state !== "progressing" || !d.item) return; if (yes) d.item.pause(); else d.item.resume(); tell(); });
   on("rove:download-dir", () => pickDownloadDir());
   on("rove:downloads-clear", () => { downloads = downloads.filter((d) => d.state === "progressing" || !mineKind(d)); saveDownloads(); tell(); });
   on("rove:keys", (input) => keys(input || {}));

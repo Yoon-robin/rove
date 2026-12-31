@@ -23,7 +23,7 @@ globalThis.FILL = () => {
   put(R.history, Array.from({ length: 40 }, (_, i) => ({ url: SITE + Object.keys(PAGES)[i % 5] + "?" + i, title: Object.values(PAGES)[i % 5][1], at: now - (40 - i) * day / 7 })));
   put(R.bookmarks, Object.entries(PAGES).map(([p, [, title]], i) => ({ url: SITE + p, title, at: now - i * day })));
   const d = (id, name, state, more) => ({ id: 9000 + id, url: SITE + "/f", path: path.join(MADE, name), name, state, received: 48e6, total: 120e6, at: now - id * 36e5, ...more });
-  put(R.downloads, [d(6, "지운 파일.zip", "completed", { gone: true }), d(5, "취소한 영상.mp4", "cancelled"), d(4, "끊긴 자료.iso", "interrupted", { resumable: true }), d(3, "겨울 산행 계획서.pdf", "completed", { received: 1.4e6 }), d(2, "사진 묶음.zip", "completed"), d(1, "아주 긴 이름의 동영상 파일 최종 진짜 최종.mp4", "progressing")]);
+  put(R.downloads, [d(6, "지운 파일.zip", "completed", { gone: true }), d(5, "취소한 영상.mp4", "cancelled"), d(4, "끊긴 자료.iso", "interrupted", { resumable: true }), d(3, "겨울 산행 계획서.pdf", "completed", { received: 1.4e6 }), d(2, "사진 묶음.zip", "completed"), d(7, "잠깐 멈춘 영상.mov", "progressing", { total: 2.1e9, item: { isPaused: () => true, getCurrentBytesPerSecond: () => 0 } }), d(1, "아주 긴 이름의 동영상 파일 최종 진짜 최종.mp4", "progressing", { item: { isPaused: () => false, getCurrentBytesPerSecond: () => 4.6e6 } })]);
   for (const [i, h] of ["cafe.example.com", "meet.example.com"].entries()) R.grants["https://" + h] = i ? { camera: true, microphone: true } : { location: false, notifications: true };
 };
 globalThis.EMPTY = () => { for (const l of [R.history, R.bookmarks, R.downloads]) put(l, []); for (const k of Object.keys(R.grants)) delete R.grants[k]; };

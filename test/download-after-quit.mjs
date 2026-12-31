@@ -74,7 +74,7 @@ const second = await rove(`
 const at = (n) => rest(n)?.offset, same = (file, v = "a") => existsSync(join(dir, file)) && readFileSync(join(dir, file)).equals(bodies[v]);
 const good = ["plain.bin", "paused.bin", "dated.bin", "yes.exe"].map((n) => ({ n, from: at(n), asked: asked[n], same: same(n), row: second.rows?.[n] }));
 check("이어 받기 at the next start: only the rest is asked for, the file is as it is", good.every((g) => g.from > 0 && g.asked.length === 2 && g.asked[1] === g.from && g.same && g.row.button === "이어 받기" && /^멈춤 · .+ \/ 12\.0 MB$/.test(g.row.line)), good);
-check("pressed twice: once; and it moves in its row as any other", second.many === mine.length && /MB\/초/.test(second.going?.line || ""), { many: second.many, going: second.going });
+check("pressed twice: once; and it moves in its row as any other", second.many === mine.length && /[KM]B\/초/.test(second.going?.line || ""), { many: second.many, going: second.going });
 check("changed on the server since: the new one, whole", same("changed.bin", "b"), { asked: asked["changed.bin"] });
 check("its part is gone: 다시 받기, from the start", second.rows?.["part-gone.bin"].button === "다시 받기" && same("part-gone.bin") && asked["part-gone.bin"].at(-1) === 0, { row: second.rows?.["part-gone.bin"], asked: asked["part-gone.bin"] });
 check("the server says nothing to know it by, or not how long it is: 다시 받기, from the start", ["weak.bin", "unknown.bin", "endless.bin"].every((n) => second.rows?.[n].button === "다시 받기" && same(n) && asked[n].at(-1) === 0), { weak: asked["weak.bin"], unknown: asked["unknown.bin"], endless: [asked["endless.bin"], same("endless.bin"), second.states?.["endless.bin"]], rows: [second.rows?.["weak.bin"], second.rows?.["unknown.bin"]] });

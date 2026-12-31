@@ -16,6 +16,7 @@
 // So the ask before such an install says so (blocksRequests).
 const { app, nativeImage, session, webContents } = require("electron");
 const { existsSync, readdirSync, readFileSync } = require("node:fs");
+const { rm } = require("node:fs/promises");
 const { isAbsolute, join, relative } = require("node:path");
 const { ElectronChromeExtensions } = require("electron-chrome-extensions");
 const extensionApi = require("./extension-api.cjs");
@@ -196,7 +197,12 @@ function start({ ses, dir, impl, confirm, actionsPreload, log, off = {}, saveOff
         log(`확장 프로그램 뺌(폴더는 그대로): ${id}`);
         return true;
       }
-      await webStore.uninstallExtension(id, { session: ses, extensionsPath: dir });
+      // out of the session, then its folder. Chromium is still writing there (_metadata) for a moment
+      // after an install or an update, and the library gives up with half the folder left
+      await webStore.uninstallExtension(id, { session: ses, extensionsPath: dir }).catch((e) => {
+        if (sx.getExtension(id)) throw e;
+        return rm(join(dir, id), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      });
       if (off[id]) { delete off[id]; saveOff(off); }
       forget(id);
       log(`확장 프로그램 지움: ${id}`);

@@ -33,7 +33,11 @@ export default [
     await W.updateExtensions(X.storeOnly(SES, DIR, () => false)); await sleep(300);
     const e = SX.getExtension(ID); const got = { version: e?.version, inDir: !!e && e.path.startsWith(DIR), oldGone: !fs.existsSync(own), folderKept: fs.existsSync(path.join(FOLDER, "manifest.json")) };
     return CHECK("Rove's own install: updated from the store, the old version gone", got.version && got.version !== "0.0.1" && got.inDir && got.oldGone && got.folderKept, got);` },
-  { js: `await R.exts.remove(ID); const own = await OLDCOPY(DIR); const add = await R.exts.addFolder(own);
+  { js: `const at = SX.getExtension(ID).path; // a program that is in the folder for a second: Windows does not let go of it
+    process.mainModule.require("node:child_process").spawn("ping", ["-n", "2", "127.0.0.1"], { cwd: at, windowsHide: true, stdio: "ignore" }); await sleep(200);
+    const got = { told: await R.exts.remove(ID).catch((e) => e.code || e.message), left: fs.existsSync(path.join(DIR, ID)), loaded: !!SX.getExtension(ID) };
+    return CHECK("removed while its folder is still in use, as right after an update: its folder is gone", got.told === true && !got.left && !got.loaded, got);` },
+  { js: `const own = await OLDCOPY(DIR); const add = await R.exts.addFolder(own);
     // Rove's own check, as when a window comes up five hours later
     const now = Date.now; Date.now = () => now() + 6 * 3600e3; process.mainModule.require("electron").app.emit("browser-window-focus"); Date.now = now; await sleep(8000);
     const got = { add: add.ok, kept: fs.existsSync(path.join(own, "manifest.json")), version: SX.getExtension(ID)?.version };

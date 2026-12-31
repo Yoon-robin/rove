@@ -30,13 +30,14 @@ try {
       if (r.lose) { r.lose = false; return { status: 0, body: null }; }
       const got = res.status === 200 ? await res.json() : null;
       if (r.late) await r.late;
+      if (r.heard) setImmediate(r.heard); // (the boxes are being unpacked)
       if (!got) r.refused = await res.text().catch(() => res.status);
       return { status: res.status, body: got };
     };
     id ||= (await ask("me")).body.id;
     r.meta = { who: { id }, on: true };
     r.start = () => { r.files?.flush(); r.files = files({ home }); r.t = visits({ of: () => (r.on ? r.meta : null), ask, save() { r.saved = JSON.parse(JSON.stringify(r.meta)); return true; }, protect, name, tell() {}, log(m) { r.log = m; },
-      vaultKey: (use, account) => (r.root ? keyOf(r.root, use, account) : null), files: r.files, own: { get: () => r.list, keep(f) { r.list = r.list.filter(f); } }, taken() { r.taken++; } }); };
+      vaultKey: (use, account) => (r.root ? keyOf(r.root, use, account) : null), files: r.files, own: { get() { const got = r.got; r.got = null; got?.(); return r.list; }, keep(f) { r.list = r.list.filter(f); } }, taken() { r.taken++; } }); };
     r.start();
     r.turn = () => r.t.settle({ who: { id: "-" }, untoldVisits: ["-"] }); // everything before it is over
     r.sync = async () => { r.t.vaultOpened(); r.start(); r.t.again(); await r.turn(); }; // as at a start: what is new is told
@@ -155,6 +156,12 @@ try {
     // five thousand visits with long names
     A.list = Array.from({ length: 5000 }, (_, i) => ({ url: `https://made-up.example/${i}/${randomBytes(120).toString("hex")}`, title: `쪽 ${i} ${randomBytes(40).toString("hex")}`, at: now + i })); A.refused = ""; await all(A, B);
     const got = [...B.t.newest()]; check("more than a box holds: the newest of them", A.t.state(A.meta).need === "" && !A.refused && got.length > 800 && got.some((x) => x.url === A.list.at(-1).url) && !got.some((x) => x.url === A.list[0].url), { got: got.length, refused: A.refused }); }
+  { // the marks of many visits are made some at a time: what is pressed in between counts
+    const many = (from) => Array.from({ length: 4900 }, (_, i) => v(from + i)), K = await rove("열째", many(10_000), A.root); A.list = many(20_000); K.t.on(); await K.turn(); if (K.t.state(K.meta).need) { await K.t.start(); await K.turn(); } await all(A, K);
+    const full = [...K.t.newest()].length; K.forget(20_001); const had = full - [...K.t.newest()].length; await wait(2300); await K.turn(); A.list = [...A.list.slice(3), v(30_000)]; await all(A); K.start(); let between = 0; K.got = () => setImmediate(() => { between = [...K.t.newest()].some((x) => x.title === "쪽 30000") ? 0 : 1; K.forget(20_500); K.t.gone(K.meta, v(30_000).url); }); K.t.again(); await K.turn(); K.files.flush(); const there = (n) => [...K.t.newest()].some((x) => x.title === `쪽 ${n}`);
+    check("deleted while others' are looked through: gone from them, the rest is there", had === 1 && between === 1 && !there(20_500) && !there(30_000) && !/example\/20500"/.test(K.disk()) && !/example\/30000"/.test(K.disk()) && there(20_501) && there(24_899), { had, between });
+    for (const when of ["heard", "got"]) { A.list.push(v(30_001 + A.list.length)); await all(A); K.start(); let off; K.log = ""; const go = () => { K.heard = null; off = K.t.off(K.meta); }; if (when === "heard") K.heard = go; else K.got = () => setImmediate(go); K.t.again(); await K.turn(); await off; await K.turn();
+    check(`turned off then (${when}): nothing of the others' is here`, !!off && !K.meta.visits && K.disk() === "" && [...K.t.newest()].length === 4900 && !/못 맞춤/.test(K.log), { left: [...K.t.newest()].length, log: K.log }); K.t.on(); await K.turn(); await all(K); } }
   { // the user goes to another program, and Rove's end (last: the clock is set forward)
     const Z = await rove("끝", [v(1, Date.now())], A.root), boxes = () => Z.sent.filter((s) => s?.box).length, real = Date.now; Z.t.on(); await Z.turn(); if (Z.t.state(Z.meta).need) { await Z.t.start(); await Z.turn(); }
     const visit = (n) => { Z.list.push(v(n, Date.now())); Z.t.changed(); }, n = boxes(); visit(2); await Z.t.away(); const soon = boxes() - n; Date.now = () => real() + 130e3; await Z.t.away(); const later = boxes() - n; await Z.t.away(); await Z.t.away(true); const none = boxes() - n; visit(3); await Z.t.away(true); Date.now = real;

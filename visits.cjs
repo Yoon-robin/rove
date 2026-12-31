@@ -42,10 +42,25 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     anew() { const had = others.length; kept = null; others = []; at = toldAt = 0; news = unmarked = true; marks = new WeakMap(); if (had) taken(); } });
   const about = (account, what, n) => [account, "visits", what, String(n)];
   const markOf = (url) => createHmac("sha256", box.key).update(url).digest("base64url").slice(0, 22);
-  const mark = (url, when) => { const m = markOf(url); if (when > (kept.gone[m] || 0)) { kept.gone[m] = when; kept.owes = true; } };
+  // deleted here, [[url, when]]: they go from the others' too, by their address (a mark for each of theirs takes 40 ms)
+  function mark(those) {
+    for (const [url, when] of those) { const m = markOf(url); if (when > (kept.gone[m] || 0)) { kept.gone[m] = when; kept.owes = true; } }
+    const until = new Map([...those].sort((a, b) => a[1] - b[1]));
+    for (const b of Object.values(kept.boxes)) b.list = b.list.filter((v) => !(v.at <= until.get(v.url)));
+  }
   const isGone = (v, gone = kept.gone) => { let m = marks.get(v); if (!m) marks.set(v, (m = markOf(v.url))); return v.at <= (gone[m] || 0); };
+  const anyGone = () => Object.keys(kept.gone).length > 0;
+  // the marks of these, some at a time: 15,000 at once and a press waits for 40-90 ms
+  async function ready(lists, still) {
+    let from = performance.now();
+    for (const v of lists.flat()) {
+      if (marks.has(v)) continue;
+      if (performance.now() - from > 4) { await new Promise((go) => setImmediate(go)); if (!still()) return; from = performance.now(); }
+      marks.set(v, markOf(v.url));
+    }
+  }
   // those that nobody deleted (wipe: an answer on its way when it was pressed still has them)
-  function living(list) { const any = Object.keys(kept.gone).length > 0, from = Math.max(kept.wiped, kept.wipe); return list.filter((v) => v.at > from && !(any && isGone(v))); }
+  function living(list) { const any = anyGone(), from = Math.max(kept.wiped, kept.wipe); return list.filter((v) => v.at > from && !(any && isGone(v))); }
 
   // (another key: nothing there can be read with it, but when everything went, and what is still to be said, stays)
   function open({ device, kid = "" }) {
@@ -58,14 +73,14 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     if (!box.key || !unmarked) return;
     unmarked = false;
     if (!kept.waits.length) return;
-    for (const s of kept.waits) { const said = protect.open(s); if (said) mark(...JSON.parse(said)); }
+    mark(kept.waits.map((s) => protect.open(s)).filter(Boolean).map((said) => JSON.parse(said)));
     gather(); write(true);
   }
   const write = (now) => files.save(NAME, kept, now);
   function trim(gone) { const all = Object.entries(gone); return all.length > MARKS ? Object.fromEntries(all.sort((a, b) => b[1] - a[1]).slice(0, MARKS)) : gone; }
-  // (what was deleted goes from the boxes themselves: they are written down)
+  // (what was deleted goes from the boxes themselves, before they are written down)
+  function sift() { for (const b of Object.values(kept.boxes)) b.list = living(b.list); gather(); }
   function gather() {
-    for (const b of Object.values(kept.boxes)) b.list = living(b.list);
     others = Object.values(kept.boxes).flatMap((b) => b.list).sort((a, b) => a.at - b.at).slice(-OTHERS);
     taken();
   }
@@ -81,6 +96,8 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     const was = kept, got = {};
     for (const b of body.boxes || []) got[b.device] = await read(b, account).catch((e) => { log(`다른 기기의 방문 기록을 못 엶: ${e.message}`); return { seq: b.seq, name: "", list: [] }; });
     if (!still() || kept !== was) return false;
+    if (body.gone || anyGone()) await ready([own.get(), ...[kept.boxes, got].flatMap((l) => Object.values(l).map((b) => b.list))], still);
+    if (!still() || kept !== was) return false;
     let fresh = Object.keys(got).length > 0;
     if (body.wiped > kept.wiped) {
       Object.assign(kept, { wiped: body.wiped, goneRev: 0, boxes: {} });
@@ -90,7 +107,7 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
       if (kept.joined) own.keep((v) => v.at > body.wiped);
       fresh = true;
     }
-    if (body.other) { if (fresh) { gather(); write(); } return true; }
+    if (body.other) { if (fresh) { sift(); write(); } return true; }
     if (body.gone) {
       const said = unseal(body.gone, box.key, about(account, "gone", "")), add = {};
       for (const [m, when] of Object.entries(said)) if (when > (kept.gone[m] || 0)) add[m] = Math.min(when, Date.now());
@@ -103,7 +120,7 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     kept.joined = true;
     for (const d of Object.keys(kept.boxes)) if (!body.there[d]) { delete kept.boxes[d]; fresh = true; }
     Object.assign(kept.boxes, got);
-    if (fresh) gather();
+    if (fresh) sift();
     if (fresh || !wrote) write();
     return true;
   }
@@ -224,7 +241,7 @@ function visits({ of, ask, save, vaultKey, protect, files, own, name, taken, tel
     gone(m, url) { deleted(m, () => {
       const when = Date.now(), s = protect.seal(JSON.stringify([url, when]));
       if (s) kept.waits.push(s);
-      if (box.key) mark(url, when); else unmarked = true;
+      if (box.key) mark([[url, when]]); else unmarked = true;
     }); },
     wipe(m) { deleted(m, () => Object.assign(kept, { wipe: Date.now(), gone: {}, owes: false, waits: [], boxes: {} })); },
     // every visit of the account, newest first: own ones and the others'

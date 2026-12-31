@@ -1440,22 +1440,31 @@ function overlayLeft(input) {
   wc.sendInputEvent({ ...input, x: x - at.x, y: y - at.y });
 }
 
+// has(text): whether it has these words, in either case. 15,000 rows (visited()) are gone through at each letter typed, and
+// a pattern needs no small-letter copy of them; one of a pasted page's length is more than a pattern can be
+const inPattern = (s) => s.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&");
+function finder(words) {
+  if (words.length > 300) { const q = words.toLowerCase(); return (text) => text.toLowerCase().includes(q); }
+  const like = new RegExp(inPattern(words), "i");
+  return (text) => like.test(text);
+}
 // the start of a site already visited or kept, typed: the rest of its name (newest first), filled
 // in the address bar as Chrome does ("git" -> "github.com"; www. left off unless typed)
 function completion(text) {
   const q = text.toLowerCase();
-  if (!q || /[\s/:]/.test(q)) return "";
+  if (!q || q.length > 253 || /[\s/:]/.test(q)) return ""; // (253: the longest name there is)
+  const like = new RegExp(`^https?://(?:[^/?#]*@)?(?:www\\.)?${inPattern(q)}`, "i"); // only those are taken apart (new URL: 4 ms for them all)
   const off = settings.suggestOff; // ≡ 설정 › 검색엔진 › 주소창 추천
   for (const list of [off.includes("history") ? [] : visited(), off.includes("bookmark") ? [] : fromLast(bookmarks)]) for (const { url } of list) {
-    if (!webby(url)) continue;
+    if (!like.test(url)) continue;
     const h = q.startsWith("www.") ? new URL(url).hostname : hostOf(url);
     if (h.startsWith(q) && h !== q) return h;
   }
   return "";
 }
 function suggestions(text, inline = "") {
-  const q = text.trim().toLowerCase();
-  if (!q) return [];
+  if (!text.trim()) return [];
+  const has = finder(text.trim());
   const seen = new Set();
   const out = [];
   const take = (list, kind) => {
@@ -1463,8 +1472,7 @@ function suggestions(text, inline = "") {
     for (const it of list) {
       if (out.length >= 7) break;
       if (seen.has(it.url)) continue;
-      const hay = (it.url + " " + (it.title || "")).toLowerCase();
-      if (!hay.includes(q)) continue;
+      if (!has(it.url + " " + (it.title || ""))) continue;
       seen.add(it.url);
       // icon: an open tab's own, else the site's kept one (icons.json), shown on history and tab rows
       out.push({ kind, url: it.url, title: it.title || it.url, icon: "icon" in it ? it.icon : siteIcons[hostOf(it.url)] || null, ...(it.tab ? { tab: it.tab } : {}) });
@@ -1495,11 +1503,11 @@ function toTab(id) {
 }
 
 function historyDays(q) {
-  const s = (q || "").trim().toLowerCase();
+  const has = finder((q || "").trim());
   const list = [];
   for (const h of visited()) {
     if (list.length >= 400) break;
-    if (s && !(h.url + " " + h.title).toLowerCase().includes(s)) continue;
+    if (!has(h.url + " " + h.title)) continue;
     list.push(h);
   }
   return list;
@@ -1752,7 +1760,7 @@ function messages() {
   on("rove:devtools", () => active?.view.webContents.toggleDevTools());
   on("rove:full", () => { fullTab = null; win.setFullScreen(!win.isFullScreen()); });
   handle("rove:history", (q) => { robin?.visits.again(); return historyDays(q).map(withIcon); });
-  handle("rove:bookmarks", (q) => { const s = String(q || "").trim().toLowerCase(); return bookmarks.filter((b) => !s || (b.url + " " + b.title).toLowerCase().includes(s)).reverse().map(withIcon); });
+  handle("rove:bookmarks", (q) => { const has = finder(String(q || "").trim()); return bookmarks.filter((b) => has(b.url + " " + b.title)).reverse().map(withIcon); });
   on("rove:bookmark-rename", (url, title) => { const b = bookmarks.find((x) => x.url === url); if (!b || typeof title !== "string") return; b.title = title.trim().slice(0, 300) || b.url; b.d = 1; save("bookmarks.json", bookmarks); tell(); });
   handle("rove:closed", () => closed.filter((u) => !u.urls).slice(-10).reverse().map((u) => u.url));
   handle("rove:import-from", () => importSources().map(({ list, ...x }) => x));

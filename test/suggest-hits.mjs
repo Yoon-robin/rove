@@ -8,6 +8,8 @@ globalThis.TYPE = async (q) => { await R.win.webContents.executeJavaScript("(() 
   return R.overlay.webContents.executeJavaScript("[...document.querySelectorAll('.suggest a')].map((a) => ({ title: a.querySelector('b').textContent, hits: [...a.querySelectorAll('.hit')].map((h) => h.textContent), html: a.querySelector('b').innerHTML, colour: a.querySelector('.hit') ? getComputedStyle(a.querySelector('.hit')).color : '' }))"); };
 const now = Date.now();
 R.history.splice(0, R.history.length,
+  { url: "https://code.example/Notes?q=" + "x".repeat(400), title: "C++ (A.B) [초안]", at: now - 5000 },
+  { url: "https://code.example/other", title: "Cxx AxB", at: now - 4000 },
   { url: "https://news.example/a", title: "Rove <b>&amp; ROVE notes</b>", at: now - 3000 },
   { url: "https://github.com/Yoon-robin/rove", title: "rove 저장소 GitHub", at: now - 1000 });`;
 export default [
@@ -19,6 +21,10 @@ export default [
     return CHECK("a title with < and & in it: still text, nothing made of it", notes?.title === "Rove <b>&amp; ROVE notes</b>" && !/<b>/.test(notes.html.replace(/<span class="hit">|<\\/span>/g, "")), notes);` },
   { js: `const rows = await TYPE("rove 저장소"), search = rows.find((r) => r.title === "rove 저장소");
     return CHECK("the search row, the typed text itself: not marked", search && !search.hits.length, rows.map((r) => r.title));` },
+  { js: `const found = async (q) => (await TYPE(q)).slice(1).map((r) => r.title), got = { signs: await found("c++ (a.b) ["), dot: await found("a.b"), address: await found("example/notes?Q="), back: await found("\\\\"), across: await found("other cxx") };
+    return CHECK("signs are the signs themselves, in any case", got.signs.join() === "C++ (A.B) [초안]" && got.dot.join() === "C++ (A.B) [초안]" && got.address.join() === "C++ (A.B) [초안]" && !got.back.length && got.across.join() === "Cxx AxB", got);` },
+  { js: `const long = await TYPE("HTTPS://code.example/notes?q=" + "x".repeat(400)), page = await TYPE("가나다 ".repeat(20000));
+    return CHECK("a very long address, and a whole page pasted", long.some((r) => r.title === "C++ (A.B) [초안]") && page.length === 1, { long: long.map((r) => r.title.slice(0, 20)), page: page.length });` },
   { js: `const rows = await TYPE("rove"), repo = rows.find((r) => r.title === "rove 저장소 GitHub");
     return CHECK("marked in the accent colour", /^rgb/.test(repo?.colour || "") && repo.colour !== "rgb(0, 0, 0)", repo);` },
 ];
